@@ -1,0 +1,161 @@
+"""Tests for backend.settings."""
+
+import base64
+import pathlib
+
+import pydantic
+import pytest
+
+from backend import settings as settings_module
+from backend.paths import BASE_PATH
+
+
+def test_defaults() -> None:
+  settings = settings_module.Settings()
+
+  assert settings.database.url == f'sqlite:///{BASE_PATH / "data/pythia.db"}'
+  assert settings.security.master_key is None
+  assert settings.server.debug is False
+  assert settings.server.trusted_proxies == ('127.0.0.1',)
+
+
+@pytest.mark.parametrize(
+  ('url', 'expected'),
+  [
+    ('sqlite:///rel/x.db', f'sqlite:///{BASE_PATH / "rel/x.db"}'),
+    ('sqlite:////abs/x.db', 'sqlite:////abs/x.db'),
+    # three slashes with the project root spelled out: meant as absolute, the root is not repeated
+    (f'sqlite:///{str(BASE_PATH / "data/pythia.db").lstrip("/")}', f'sqlite:///{BASE_PATH / "data/pythia.db"}'),
+    (f'sqlite:///{BASE_PATH / "data/pythia.db"}', f'sqlite:///{BASE_PATH / "data/pythia.db"}'),
+    ('sqlite:///:memory:', 'sqlite:///:memory:'),
+    ('postgresql://u@h/db', 'postgresql://u@h/db'),
+  ],
+)
+def test_sqlite_relative_paths_resolve_against_project_root(url: str, expected: str) -> None:
+  assert settings_module.Settings.model_validate({'database': {'url': url}}).database.url == expected
+
+
+def test_load_settings_ignores_unknown_top_level_keys(tmp_path: pathlib.Path) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('debug: true\nother_tool: {key: x}\nserver:\n  debug: true\n  trusted_proxies: [10.0.0.1]\n')
+
+  settings = settings_module.load_settings(config)
+
+  assert settings.server.debug is True
+  assert settings.server.trusted_proxies == ('10.0.0.1',)
+
+
+def test_unknown_keys_inside_sections_are_rejected(tmp_path: pathlib.Path) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('server:\n  debgu: true\n')
+
+  with pytest.raises(pydantic.ValidationError):
+    settings_module.load_settings(config)
+
+
+def test_empty_file_uses_defaults(tmp_path: pathlib.Path) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('')
+
+  assert settings_module.load_settings(config).model_dump() == settings_module.Settings().model_dump()
+
+
+def test_config_file_is_the_project_root_config_yaml(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('server: {debug: true}\n')
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', config)
+  monkeypatch.setenv('PYTHIA_CONFIG', str(tmp_path / 'ignored.yaml'))  # no pointer variable
+
+  assert settings_module.load_settings().server.debug is True
+
+
+def test_without_config_file_environment_and_defaults_apply(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', tmp_path / 'absent.yaml')
+  monkeypatch.setenv('PYTHIA_SERVER__PUBLIC_URL', 'https://pypi.example.org')
+
+  settings = settings_module.load_settings()
+
+  assert settings.server.public_url == 'https://pypi.example.org'
+  assert settings.server.debug is False
+
+
+@pytest.mark.parametrize('key', ['not base64 !', 'QUFBQQ==', ''])
+def test_master_key_must_be_32_bytes_of_base64(key: str) -> None:
+  with pytest.raises(pydantic.ValidationError, match='master_key'):
+    settings_module.SecuritySettings(master_key=key)
+
+
+def test_master_key_from_environment(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  from backend.security import secretbox  # noqa: PLC0415
+
+  key = secretbox.generate_key()
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', tmp_path / 'absent.yaml')
+  monkeypatch.setenv('PYTHIA_SECURITY__MASTER_KEY', key)
+
+  settings = settings_module.load_settings()
+
+  assert settings.security.master_key_bytes() == base64.urlsafe_b64decode(key)
+  assert key not in repr(settings)  # SecretStr: never printed
+
+
+def test_environment_overrides_file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('server:\n  debug: false\n  trusted_proxies: [10.0.0.1]\n')
+  monkeypatch.setenv('PYTHIA_SERVER__DEBUG', 'true')
+
+  settings = settings_module.load_settings(config)
+
+  assert settings.server.debug is True
+  assert settings.server.trusted_proxies == ('10.0.0.1',)  # untouched keys keep their file values
+
+
+def test_overrides_win_over_environment(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('')
+  monkeypatch.setenv('PYTHIA_SERVER__DEBUG', 'true')
+
+  settings = settings_module.load_settings(config, server={'debug': False})
+
+  assert settings.server.debug is False
+
+
+def test_missing_config_file_is_an_error(tmp_path: pathlib.Path) -> None:
+  with pytest.raises(FileNotFoundError, match='not found'):
+    settings_module.load_settings(tmp_path / 'missing.yaml')
+
+
+def test_settings_are_immutable() -> None:
+  settings = settings_module.Settings()
+
+  with pytest.raises(pydantic.ValidationError):
+    settings.server = settings_module.ServerSettings(debug=True)  # ty: ignore[invalid-assignment]  # the point of the test
+
+
+@pytest.mark.parametrize('value', ['http://a.example, http://b.example', '["http://a.example","http://b.example"]'])
+def test_list_settings_from_the_environment(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+  # comma-separated values need no quoting, so they work in every env-file format (sh, docker compose, podman)
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', tmp_path / 'absent.yaml')
+  monkeypatch.setenv('PYTHIA_SERVER__ALLOWED_ORIGINS', value)
+
+  settings = settings_module.load_settings()
+
+  assert settings.server.allowed_origins == ('http://a.example', 'http://b.example')
+
+
+def test_list_settings_from_the_file_stay_lists(tmp_path: pathlib.Path) -> None:
+  config = tmp_path / 'config.yaml'
+  config.write_text('server:\n  trusted_proxies: [10.0.0.1, 10.0.0.2]\n')
+
+  assert settings_module.load_settings(config).server.trusted_proxies == ('10.0.0.1', '10.0.0.2')
+
+
+@pytest.mark.parametrize('url', ['mysql://u@h/db', 'oracle://h/db', 'not a url'])
+def test_only_sqlite_and_postgresql(url: str) -> None:
+  with pytest.raises(pydantic.ValidationError, match=r'sqlite:// or postgresql://'):
+    settings_module.DatabaseSettings(url=url)
+
+
+def test_sqlite_with_driver_resolves_relative_path() -> None:
+  settings = settings_module.Settings.model_validate({'database': {'url': 'sqlite+aiosqlite:///rel/x.db'}})
+
+  assert settings.database.url == f'sqlite+aiosqlite:///{BASE_PATH / "rel/x.db"}'

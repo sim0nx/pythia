@@ -1,0 +1,162 @@
+"""Shared fixtures: settings with a migrated database (SQLite, and PostgreSQL when configured) and an ASGI client.
+
+PostgreSQL tests run when `PYTHIA_TEST_DATABASE_URL` points at an empty database (e.g. `postgresql://u:p@host/db`);
+otherwise they are skipped. CI provides one.
+"""
+
+import os
+import pathlib
+from collections.abc import AsyncIterator, Iterator
+
+import fastapi
+import httpx2
+import pytest
+from alembic.config import Config
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from alembic import command
+from backend.app import create_app
+from backend.auth.permissions import BuiltinRole
+from backend.auth.principal import Principal, get_principal
+from backend.db.engine import Database
+from backend.db.models import ServiceAccount, User
+from backend.paths import BASE_PATH
+from backend.security import secretbox
+from backend.services import api_keys as key_service
+from backend.services import users as user_service
+from backend.settings import ApiKeySettings, DatabaseSettings, LoginSettings, SecuritySettings, Settings, StorageSettings, UiSettings, WebAuthnSettings
+from backend.upstream.client import UpstreamClient
+from tests.fake_upstream import FakeUpstream
+
+POSTGRES_URL = os.environ.get('PYTHIA_TEST_DATABASE_URL')
+ORIGIN = 'https://testserver'
+STRONG_PASSWORD = 'Correct-Horse-Battery-9'  # noqa: S105  # test-only password meeting the policy
+
+
+def alembic_config(url: str) -> Config:
+  """Alembic config of the project (alembic.ini) for the database at `url`."""
+  config = Config(BASE_PATH / 'alembic.ini')
+  config.attributes['url'] = url
+  config.attributes['configure_logger'] = False
+  return config
+
+
+def migrate(url: str, revision: str = 'head') -> None:
+  command.upgrade(alembic_config(url), revision)
+
+
+def downgrade(url: str, revision: str = 'base') -> None:
+  command.downgrade(alembic_config(url), revision)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+  return 'asyncio'
+
+
+@pytest.fixture(params=['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])
+def db_url(request: pytest.FixtureRequest, tmp_path: pathlib.Path) -> Iterator[str]:
+  """An empty database: a fresh SQLite file, or the PostgreSQL test database (reset to empty afterwards)."""
+  if request.param == 'sqlite':
+    yield f'sqlite:///{tmp_path / "test.db"}'
+    return
+  if POSTGRES_URL is None or not POSTGRES_URL:
+    pytest.skip('PYTHIA_TEST_DATABASE_URL not set')
+  yield POSTGRES_URL
+  downgrade(POSTGRES_URL)
+
+
+@pytest.fixture
+def master_key() -> str:
+  return secretbox.generate_key()
+
+
+@pytest.fixture
+def settings(db_url: str, master_key: str, tmp_path: pathlib.Path) -> Settings:
+  return Settings(
+    database=DatabaseSettings(url=db_url),
+    security=SecuritySettings(master_key=master_key),
+    login=LoginSettings(free_failures=3, max_delay_seconds=60),
+    webauthn=WebAuthnSettings(rp_id='testserver', origins=(ORIGIN,)),
+    storage=StorageSettings(path=tmp_path / 'data'),
+    ui=UiSettings(dist_path=tmp_path / 'no-ui'),  # the UI is tested separately (tests/test_spa.py)
+  )
+
+
+@pytest.fixture(autouse=True)
+def upstream(monkeypatch: pytest.MonkeyPatch) -> FakeUpstream:
+  """The fake upstream index every app built in a test talks to (empty: every project is unknown upstream).
+
+  Tests never reach the real upstream: the app factory's client always gets the fake's transport.
+  """
+  fake = FakeUpstream()
+  monkeypatch.setattr('backend.app.UpstreamClient', lambda secretbox: UpstreamClient(secretbox, transport=httpx2.MockTransport(fake.handle)))
+  return fake
+
+
+@pytest.fixture
+def app(settings: Settings) -> fastapi.FastAPI:
+  migrate(settings.database.url)
+  return create_app(settings)
+
+
+@pytest.fixture
+async def client(app: fastapi.FastAPI) -> AsyncIterator[httpx2.AsyncClient]:
+  async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN) as test_client:
+    yield test_client
+  await app.state.database.dispose()
+
+
+@pytest.fixture
+async def db(app: fastapi.FastAPI) -> AsyncIterator[AsyncSession]:
+  """A session on the app's (migrated) database; commit explicitly. Objects are not refreshed automatically."""
+  database = app.state.database
+  assert isinstance(database, Database)
+  async with database.session() as session:
+    yield session
+
+
+async def make_user(session: AsyncSession, email: str, *roles: BuiltinRole | str, password: str | None = STRONG_PASSWORD) -> User:
+  """Create and commit a user with the given (built-in or custom) roles."""
+  role_ids = [(await user_service.get_role_by_name(session, str(role))).id for role in roles]
+  user = await user_service.create_user(session, None, email=email, full_name=email.split('@', maxsplit=1)[0].title(), password=password, role_ids=role_ids)
+  await session.commit()
+  return user
+
+
+async def make_key(session: AsyncSession, owner: User | ServiceAccount, *, projects: list[str] | None = None) -> str:
+  """Create and commit an API key (optionally limited to projects); returns the token."""
+  if isinstance(owner, User):
+    principal = Principal.for_user(owner.id, owner.email, owner.global_permissions)
+    _, token = await key_service.create_for_user(
+      session, principal, owner, name='test', expires_in_days=None, permissions=None, settings=ApiKeySettings(), projects=projects
+    )
+  else:
+    _, token = await key_service.create_for_service_account(session, owner, name='test', expires_in_days=None, settings=ApiKeySettings(), projects=projects)
+  await session.commit()
+  return token
+
+
+async def make_service_account(session: AsyncSession, name: str) -> ServiceAccount:
+  """Create and commit a service account."""
+  account = ServiceAccount(name=name)
+  session.add(account)
+  await session.commit()
+  return account
+
+
+def act_as(app: fastapi.FastAPI, user: User | None) -> None:
+  """Make requests run as `user` without logging in (for endpoint tests that are not about authentication); None = anonymous."""
+  if user is None:
+    app.dependency_overrides.pop(get_principal, None)
+    return
+  principal = Principal.for_user(user.id, user.email, user.global_permissions)
+  app.dependency_overrides[get_principal] = lambda: principal
+
+
+@pytest.fixture
+async def admin(app: fastapi.FastAPI, db: AsyncSession) -> User:
+  """An admin user; requests run as this admin."""
+  user = await make_user(db, 'admin@example.org', BuiltinRole.ADMIN)
+  act_as(app, user)
+  return user

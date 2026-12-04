@@ -6,19 +6,24 @@ readme = "README.md"
 requires-python = ">= 3.13"
 dependencies = [
   "fastapi~=0.165",
-  "sqlalchemy~=2.1",
+  "sqlalchemy[asyncio]~=2.1",
   "alembic~=1.20",
   "python-multipart~=0.0",
   "pydantic~=2.14",
-  "pydantic-settings~=2.16",
+  "pydantic-settings[yaml]~=2.16",
   "httpx2~=2.17",
   "granian[uvloop]~=2.8",
   "psycopg~=3.3",
+  "aiosqlite~=0.22",
   "authlib~=1.9",
   "joserfc~=1.8",
   "argon2-cffi~=25.1",
   "cryptography~=51.0",
   "packaging~=26.4",
+  "uuid-utils~=1.3",
+  "pyotp~=2.12",
+  "webauthn~=3.0",
+  "readme-renderer[md]~=46.0",
 ]
 
 [project.scripts]
@@ -49,6 +54,12 @@ system-certs = true
 [tool.ty.rules]
 all = "error"
 
+# SQLAlchemy's `x: Mapped[T] = mapped_column(...)` is reported as unsound (mapped_column returns MappedColumn[Any]);
+# allowed for model code only
+[[tool.ty.overrides]]
+include = ["backend/db/**", "tests/test_db.py"]
+rules = { unsound-assignment = "ignore" }
+
 [tool.ty.src]
 include = [
   "backend/**/*.py",
@@ -57,8 +68,9 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers", "--strict-config"]
+addopts = ["--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
 xfail_strict = true
+markers = ["postgresql: runs against PostgreSQL (needs PYTHIA_TEST_DATABASE_URL, skipped otherwise)"]
 
 [tool.ruff]
 line-length = 160
@@ -97,6 +109,9 @@ ignore = [
   "E111", # Indentation is not a multiple of 4
   "E114", # Indentation is not a multiple of 4 (comment)
   "E712", # Avoid equality comparisons to `True`
+  "TRY003", # long messages outside the exception class: messages are written where the error is raised
+  "EM101", # string literal in exception: same
+  "EM102", # f-string in exception: same
 ]
 per-file-ignores = { "tests/**" = [
     "S101", # Use of `assert` detected
@@ -105,6 +120,8 @@ per-file-ignores = { "tests/**" = [
     "ERA001", # Found commented-out code
     "D", # Missing docstring
     "INP001" # File is part of an implicit namespace
+  ], "alembic/env.py" = [
+    "INP001", # loaded by Alembic, not imported
   ], "alembic/versions/**" = [
     "INP001", # File is part of an implicit namespace
     "D415", # First line should end with punctuation (Alembic's generated docstrings)

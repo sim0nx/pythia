@@ -1,0 +1,76 @@
+# Optional: copy to config.yaml in the project folder (the only file that is read; keep it chmod 600, it holds the
+# master key). Every value can also be set, or overridden, with an environment variable
+# PYTHIA_<SECTION>__<KEY>, e.g. PYTHIA_SERVER__DEBUG=false (lists comma-separated: a,b).
+
+database:
+  # SQLite relative to the project folder; an absolute path needs four slashes: sqlite:////var/lib/pythia/pythia.db
+  # PostgreSQL: postgresql://pythia:<password>@db.example.org/pythia
+  url: sqlite:///data/pythia.db
+
+security:
+  # required, pythia refuses to start without it; create with: pythia master-key generate
+  # back it up with the database: without it, encrypted secrets (TOTP, upstream credentials) cannot be decrypted
+  master_key: REPLACE-WITH-THE-OUTPUT-OF-master-key-generate
+
+server:
+  public_url: https://pypi.example.org
+  # optional; defaults to the origin of public_url
+  allowed_origins: [https://pypi.example.org]
+  trusted_proxies: [127.0.0.1]
+  # connections over the Unix socket come from the proxy (socket mode 0660)
+  trust_unix_socket: true
+  debug: false
+
+index:
+  # public: anyone may read the index; authenticated: pip/uv need an API key (HTTP Basic, any username)
+  read_mode: public
+
+storage:
+  # uploads go to <path>/local/, the upstream cache to <path>/cache/; relative to the project folder
+  path: data
+
+limits:
+  max_upload_mb: 512
+  max_body_kb: 1024
+
+session:
+  idle_timeout_minutes: 30
+  absolute_timeout_hours: 12
+  # time to complete the second factor after the password step
+  mfa_timeout_minutes: 5
+  # only disable for local development over plain HTTP (the cookie then loses its __Host- prefix)
+  cookie_secure: true
+
+login:
+  # failed attempts per account, address or second factor before delays start (they double up to max_delay_seconds)
+  free_failures: 5
+  max_delay_seconds: 900
+
+webauthn:
+  # host name of the web UI and the origins it is served from
+  rp_id: pypi.example.org
+  rp_name: pythia
+  origins: [https://pypi.example.org]
+
+api_keys:
+  # when false every key must expire
+  allow_non_expiring: true
+  # upper bound for keys that do expire
+  max_lifetime_days: 365
+
+oidc:
+  enabled: false
+  # discovery is read from <issuer>/.well-known/openid-configuration
+  issuer: https://login.example.org/realms/main
+  client_id: pythia
+  client_secret: REPLACE-WITH-THE-CLIENT-SECRET
+  scopes: [openid, email, profile]
+  # registered at the provider; never derived from request headers
+  redirect_uri: https://pypi.example.org/api/v1/auth/oidc/callback
+  # claim holding group or role names for the role mapping
+  roles_claim: groups
+  # new accounts from a first login wait for an admin unless this is true
+  auto_activate: false
+  # link a login to an existing account with the same e-mail when the provider marks it verified
+  link_verified_email: true
+  display_name: Single sign-on

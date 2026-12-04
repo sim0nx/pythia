@@ -1,0 +1,17 @@
+"""Version 1 of the JSON API, mounted under `/api/v1`."""
+
+import fastapi
+
+from backend.api.v1 import api_keys, auth, groups, me, oidc, projects, roles, security_settings, upstream, users
+
+router = fastapi.APIRouter(prefix='/api/v1')
+router.include_router(auth.router)
+router.include_router(me.router)
+router.include_router(oidc.router)
+router.include_router(users.router)
+router.include_router(api_keys.router)
+router.include_router(roles.router)
+router.include_router(groups.router)
+router.include_router(security_settings.router)
+router.include_router(projects.router)
+router.include_router(upstream.router)

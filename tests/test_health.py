@@ -1,10 +1,11 @@
-from fastapi.testclient import TestClient
+import httpx2
+import pytest
 
-from backend.app import create_app
+pytestmark = pytest.mark.anyio
 
 
-def test_healthz():
-  client = TestClient(create_app())
-  response = client.get('/healthz')
+async def test_healthz_checks_the_database(client: httpx2.AsyncClient) -> None:
+  response = await client.get('/healthz')
+
   assert response.status_code == 200
   assert response.json() == {'status': 'ok'}

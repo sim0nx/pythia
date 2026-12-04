@@ -32,7 +32,6 @@ INDEX_READ = {
   ('GET', '/files/cache/{prefix}/{sha256}/{filename}'),
   ('HEAD', '/files/cache/{prefix}/{sha256}/{filename}'),
   ('GET', '/api/v1/upstream/projects/{project}'),
-  ('GET', '/api/v1/stats/projects/{project}'),
   ('GET', '/api/v1/search'),
   ('GET', '/api/v1/projects'),
   ('GET', '/api/v1/projects/{project}'),

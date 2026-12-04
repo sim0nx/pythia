@@ -458,11 +458,15 @@ class MemberView:
     member: The membership row.
     kind: `user`, `service_account` or `group`.
     label: E-mail, service account name or group name.
+    name: Display name: the user's full name (the e-mail if it is empty), else the label.
+    email: The user's e-mail address; None for service accounts and groups.
   """
 
   member: ProjectMember
   kind: str
   label: str
+  name: str
+  email: str | None = None
 
 
 async def members_of(session: AsyncSession, project: Project) -> list[MemberView]:
@@ -476,20 +480,20 @@ async def members_of(session: AsyncSession, project: Project) -> list[MemberView
     The members.
   """
   query = (
-    sa.select(ProjectMember, User.email, ServiceAccount.name, Group.name)
+    sa.select(ProjectMember, User.email, User.full_name, ServiceAccount.name, Group.name)
     .outerjoin(User, ProjectMember.user_id == User.id)
     .outerjoin(ServiceAccount, ProjectMember.service_account_id == ServiceAccount.id)
     .outerjoin(Group, ProjectMember.group_id == Group.id)
     .where(ProjectMember.project_id == project.id)
   )
   views = []
-  for member, email, account, group in (await session.execute(query)).all():
+  for member, email, full_name, account, group in (await session.execute(query)).all():
     if member.user_id is not None:
-      views.append(MemberView(member, 'user', email))
+      views.append(MemberView(member, 'user', email, (full_name or '').strip() or email, email))
     elif member.service_account_id is not None:
-      views.append(MemberView(member, 'service_account', account))
+      views.append(MemberView(member, 'service_account', account, account))
     else:
-      views.append(MemberView(member, 'group', group))
+      views.append(MemberView(member, 'group', group, group))
   return sorted(views, key=lambda view: (view.member.role != ProjectRole.OWNER, view.label.lower()))
 
 

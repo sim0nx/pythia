@@ -35,7 +35,7 @@ docker volume create pythia-data
 docker run --rm pythia pythia master-key generate           # keep it: it encrypts secrets in the database
 docker run -d --name pythia -p 127.0.0.1:8000:8000 -v pythia-data:/app/data \
   -e PYTHIA_SECURITY__MASTER_KEY=<key> -e PYTHIA_SESSION__COOKIE_SECURE=false pythia
-docker exec -it pythia pythia create-admin --email admin@example.org --full-name Admin
+docker exec pythia pythia create-admin --email admin@example.org --full-name Admin   # prints a one-time password
 pip install --index-url http://127.0.0.1:8000/simple/ requests
 ```
 
@@ -47,6 +47,7 @@ The web UI is then at http://127.0.0.1:8000/ (`cookie_secure=false` only because
 uv sync
 uv run prek install
 uv run pytest                      # SQLite; PostgreSQL too when PYTHIA_TEST_DATABASE_URL points at an empty database
+uv run pytest -m e2e               # end-to-end: the real server (scripts/serve.sh) and uv against a fake upstream
 ```
 
 Run the server (migrates the database first, then starts granian):
@@ -56,7 +57,8 @@ export PYTHIA_SECURITY__MASTER_KEY="$(uv run pythia master-key generate)"
 scripts/serve.sh --host 127.0.0.1 --port 8000 --reload
 ```
 
-There are no default credentials; create the first administrator (prompts for the password):
+There are no default credentials; create the first administrator (prints a one-time password, to be changed at the
+first sign-in):
 
 ```bash
 uv run pythia create-admin --email admin@example.org --full-name 'Admin'

@@ -9,10 +9,12 @@ import type { Project, ProjectMember, Release } from '@/api/types'
 import EmptyState from '@/components/EmptyState.vue'
 import TerminalSnippet from '@/components/TerminalSnippet.vue'
 import { useFormat } from '@/composables/format'
+import { useAuthStore } from '@/stores/auth'
 import { useInstanceStore } from '@/stores/instance'
 import ProjectFiles from '@/views/project/ProjectFiles.vue'
 import ProjectManage from '@/views/project/ProjectManage.vue'
 import ProjectSidebar from '@/views/project/ProjectSidebar.vue'
+import ProjectStatistics from '@/views/project/ProjectStatistics.vue'
 
 /** `/project/<name>/` (latest non-yanked release) and `/project/<name>/<version>/`, modelled on pypi.org (5.9). */
 const props = defineProps<{ name: string; version?: string }>()
@@ -21,6 +23,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const instance = useInstanceStore()
+const auth = useAuthStore()
 const { date } = useFormat()
 
 const project = ref<Project | null>(null)
@@ -30,7 +33,7 @@ const missing = ref('')
 const error = ref('')
 const loading = ref(false)
 
-const TABS = ['description', 'history', 'files', 'manage'] as const
+const TABS = ['description', 'history', 'files', 'stats', 'manage'] as const
 type Tab = (typeof TABS)[number]
 const tab = computed<Tab>({
   get: () => ((TABS as readonly string[]).includes(String(route.query.tab)) ? (route.query.tab as Tab) : 'description'),
@@ -125,13 +128,14 @@ function onDeleted(): void {
 
     <v-row>
       <v-col cols="12" md="3" order="2" order-md="1">
-        <project-sidebar v-if="release" :release="release" :members="members" />
+        <project-sidebar :release="release" :members="members" :latest="isLatest && release?.version === latest?.version" />
       </v-col>
       <v-col cols="12" md="9" order="1" order-md="2">
         <v-tabs v-model="tab" class="mb-4">
           <v-tab value="description">{{ t('project.tabs.description') }}</v-tab>
           <v-tab value="history">{{ t('project.tabs.history') }}</v-tab>
           <v-tab value="files">{{ t('project.tabs.files') }}</v-tab>
+          <v-tab v-if="auth.loggedIn" value="stats">{{ t('project.tabs.stats') }}</v-tab>
           <v-tab v-if="canManage" value="manage">{{ t('project.tabs.manage') }}</v-tab>
         </v-tabs>
 
@@ -165,6 +169,10 @@ function onDeleted(): void {
 
           <v-window-item value="files">
             <project-files :files="release?.files ?? []" />
+          </v-window-item>
+
+          <v-window-item v-if="auth.loggedIn" value="stats">
+            <project-statistics :project="project.normalized_name" />
           </v-window-item>
 
           <v-window-item v-if="canManage" value="manage">

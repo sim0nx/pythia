@@ -21,6 +21,10 @@ PYTHIA_SERVER__PUBLIC_URL=https://pypi.example.org
 PYTHIA_SERVER__TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
 ```
 
+`PYTHIA_CONFIG_FILE` reads another file instead of `config.yaml` in the project folder (e.g.
+`/etc/pythia/config.yaml`; it must exist), or no file at all with `PYTHIA_CONFIG_FILE=none` (environment variables
+and defaults only).
+
 Relative paths (`database.url` for SQLite, `storage.path`, `ui.dist_path`) are resolved against the project folder.
 granian, the server, reads its own `GRANIAN_*` variables (e.g. `GRANIAN_WORKERS`).
 

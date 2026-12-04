@@ -2,8 +2,8 @@
 
 import argparse
 import asyncio
-import getpass
 import pathlib
+import secrets
 import sys
 from collections.abc import Sequence
 
@@ -18,17 +18,25 @@ def _master_key_generate(_args: argparse.Namespace) -> int:
   return 0
 
 
-def _read_password(args: argparse.Namespace) -> str | None:
-  if args.password_stdin:
-    return str(sys.stdin.readline()).rstrip('\n')  # sys.stdin is typed loosely
-  first = getpass.getpass('Password: ')
-  if first != getpass.getpass('Repeat password: '):
-    print('error: passwords do not match', file=sys.stderr)  # noqa: T201
+def _one_time_password(args: argparse.Namespace) -> str | None:
+  """The initial admin's one-time password (D73): from stdin with --password-stdin, else generated.
+
+  Args:
+    args: Parsed arguments of `create-admin`.
+
+  Returns:
+    The password, or None for an empty line on stdin.
+  """
+  if not args.password_stdin:
+    return secrets.token_urlsafe(18)  # 24 characters; printed once, changed at the first sign-in
+  password = str(sys.stdin.readline()).rstrip('\n')  # sys.stdin is typed loosely
+  if not password.strip():
+    print('error: empty password', file=sys.stderr)  # noqa: T201
     return None
-  return first
+  return password
 
 
-async def _create_admin_async(email: str, full_name: str, password: str) -> int:
+async def _create_admin_async(email: str, full_name: str, password: str, *, show_password: bool) -> int:
   from backend.api.problems import Problem  # noqa: PLC0415  # keep CLI start-up light
   from backend.auth.permissions import BuiltinRole  # noqa: PLC0415
   from backend.db.engine import Database  # noqa: PLC0415
@@ -39,7 +47,9 @@ async def _create_admin_async(email: str, full_name: str, password: str) -> int:
   try:
     async with database.session() as session:
       admin_role = await user_service.builtin_role(session, BuiltinRole.ADMIN)
-      user = await user_service.create_user(session, None, email=email, full_name=full_name, password=password, role_ids=[admin_role.id])
+      user = await user_service.create_user(
+        session, None, email=email, full_name=full_name, password=password, role_ids=[admin_role.id], must_change_password=True, check_policy=False
+      )
       await session.commit()
   except Problem as exc:
     print(f'error: {exc}', file=sys.stderr)  # noqa: T201
@@ -47,14 +57,17 @@ async def _create_admin_async(email: str, full_name: str, password: str) -> int:
   finally:
     await database.dispose()
   print(f'created admin {user.email} ({user.id})')  # noqa: T201
+  if show_password:
+    print(f'one-time password: {password}')  # noqa: T201
+  print('sign in with it in the web UI and choose a new password (required at the first sign-in)', file=sys.stderr)  # noqa: T201
   return 0
 
 
 def _create_admin(args: argparse.Namespace) -> int:
-  password = _read_password(args)
+  password = _one_time_password(args)
   if password is None:
     return 1
-  return asyncio.run(_create_admin_async(args.email, args.full_name, password))
+  return asyncio.run(_create_admin_async(args.email, args.full_name, password, show_password=not args.password_stdin))
 
 
 async def _osv_refresh_async(file: str | None, url: str) -> int:
@@ -237,10 +250,14 @@ def build_parser() -> argparse.ArgumentParser:
   generate = master_key.add_parser('generate', help='print a new master key (for security.master_key)')
   generate.set_defaults(func=_master_key_generate)
 
-  create_admin = commands.add_parser('create-admin', help='create a user with the admin role (no default credentials exist)')
+  create_admin = commands.add_parser(
+    'create-admin', help='create a user with the admin role and print a generated one-time password (no default credentials exist)'
+  )
   create_admin.add_argument('--email', required=True)
   create_admin.add_argument('--full-name', required=True)
-  create_admin.add_argument('--password-stdin', action='store_true', help='read the password from the first line of stdin instead of prompting')
+  create_admin.add_argument(
+    '--password-stdin', action='store_true', help='take the one-time password from the first line of stdin instead of generating one (scripts)'
+  )
   create_admin.set_defaults(func=_create_admin)
 
   osv_commands = commands.add_parser('osv', help='OSV vulnerability data').add_subparsers(dest='osv_command', required=True)

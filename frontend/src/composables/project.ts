@@ -78,10 +78,60 @@ export function groupClassifiers(classifiers: string[]): [string, string[]][] {
   return [...groups.entries()]
 }
 
-/** "Name <mail>" credits from the core metadata (`author`, `author_email`, or the maintainer fields). */
-export function credits(name: unknown, email: unknown): string | null {
-  const parts = [typeof name === 'string' ? name.trim() : '', typeof email === 'string' ? email.trim() : ''].filter(Boolean)
-  return parts.length ? parts.join(', ') : null
+/** A person from the core metadata's author or maintainer fields: a name and/or an e-mail address. */
+export interface Person {
+  name: string | null
+  email: string | null
+}
+
+/** Splits at commas outside quotes and angle brackets (`"Doe, Jane" <jane@x.org>, bob@x.org`). */
+function splitAddresses(value: string): string[] {
+  const parts: string[] = []
+  let current = ''
+  let quoted = false
+  let angle = false
+  for (const char of value) {
+    if (char === '"') quoted = !quoted
+    else if (char === '<' && !quoted) angle = true
+    else if (char === '>' && !quoted) angle = false
+    if (char === ',' && !quoted && !angle) {
+      parts.push(current)
+      current = ''
+    } else current += char
+  }
+  parts.push(current)
+  return parts.map((part) => part.trim()).filter(Boolean)
+}
+
+const ADDRESS = /^[^\s@<>]+@[^\s@<>]+$/
+
+/** One `Name <mail>`, `<mail>`, `mail` or `Name` entry. */
+function parsePerson(entry: string): Person {
+  const match = /^(.*?)\s*<([^<>]*)>$/.exec(entry)
+  if (match) {
+    const name = (match[1] ?? '')
+      .trim()
+      .replace(/^"(.*)"$/, '$1')
+      .trim()
+    const email = (match[2] ?? '').trim()
+    return { name: name || null, email: ADDRESS.test(email) ? email : null }
+  }
+  return ADDRESS.test(entry) ? { name: null, email: entry } : { name: entry.replace(/^"(.*)"$/, '$1'), email: null }
+}
+
+/**
+ * People from `Author`/`Author-email` (or the maintainer fields), as pypi.org shows them: names, linked to their
+ * address when there is one. A single name with a single bare address belongs together.
+ */
+export function people(name: unknown, email: unknown): Person[] {
+  const fromEmail = typeof email === 'string' ? splitAddresses(email).map(parsePerson) : []
+  const names = typeof name === 'string' ? splitAddresses(name).filter((item) => !ADDRESS.test(item)) : []
+  const only = fromEmail[0]
+  if (names.length === 1 && fromEmail.length === 1 && only && only.name === null) return [{ name: names[0] ?? null, email: only.email }]
+  const known = new Set(fromEmail.map((person) => person.name?.toLowerCase()).filter(Boolean))
+  const result = [...fromEmail]
+  for (const item of names) if (!known.has(item.toLowerCase())) result.push({ name: item, email: null })
+  return result.filter((person) => person.name ?? person.email)
 }
 
 /** A list field of the core metadata as strings (keywords may also be one comma-separated string). */

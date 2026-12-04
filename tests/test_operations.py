@@ -130,7 +130,8 @@ async def test_statistics_api(app: fastapi.FastAPI, client: httpx2.AsyncClient, 
   assert overview['traffic'][-1] == {'day': overview['traffic'][-1]['day'], 'hits': 0, 'misses': 3, 'upstream_bytes': 6000}
   assert overview['top_projects'][:2] == [{'source': 'local', 'project': 'mine', 'downloads': 2}, {'source': 'cache', 'project': 'requests', 'downloads': 2}]
 
-  project = (await client.get('/api/v1/stats/projects/Mine')).json()  # public read mode: anonymous
+  assert (await client.get('/api/v1/stats/projects/Mine')).status_code == 401  # signed in only, also in public read mode
+  project = (await client.get('/api/v1/stats/projects/Mine', headers=bearer(owner_key))).json()
   assert (project['project'], project['total'], len(project['downloads'])) == ('mine', 2, 30)
   assert sorted(item['filename'] for item in project['files']) == ['mine-1.0-py3-none-any.whl', 'mine-2.0-py3-none-any.whl']
 

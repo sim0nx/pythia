@@ -1,7 +1,7 @@
 import { mdiBookOpenVariant, mdiGithub, mdiHome, mdiLink } from '@mdi/js'
 import { describe, expect, it } from 'vitest'
 
-import { credits, groupClassifiers, projectLinks, stringList, wheelTags } from '@/composables/project'
+import { groupClassifiers, people, projectLinks, stringList, wheelTags } from '@/composables/project'
 
 describe('project metadata helpers', () => {
   it('picks link icons by domain, then by label, and drops unsafe URLs', () => {
@@ -38,9 +38,26 @@ describe('project metadata helpers', () => {
   })
 
   it('formats credits and list fields', () => {
-    expect(credits('Ann', 'ann@example.org')).toBe('Ann, ann@example.org')
-    expect(credits(undefined, ' ')).toBeNull()
+    expect(people(undefined, ' ')).toEqual([])
     expect(stringList('web, crawler ,')).toEqual(['web', 'crawler'])
     expect(stringList(['a', 1, 'b'])).toEqual(['a', 'b'])
+  })
+
+  it('reads people from the author and maintainer fields', () => {
+    // pyproject `authors = [{name, email}]` -> Author-email: Name <mail>
+    expect(people(undefined, 'Ann Lee <ann@example.org>, "Doe, Jane" <jane@example.org>, bob@example.org')).toEqual([
+      { name: 'Ann Lee', email: 'ann@example.org' },
+      { name: 'Doe, Jane', email: 'jane@example.org' },
+      { name: null, email: 'bob@example.org' },
+    ])
+    // legacy setup.py: author + author_email
+    expect(people('Ann Lee', 'ann@example.org')).toEqual([{ name: 'Ann Lee', email: 'ann@example.org' }])
+    expect(people('Ann Lee, Bob', undefined)).toEqual([
+      { name: 'Ann Lee', email: null },
+      { name: 'Bob', email: null },
+    ])
+    // a name given in both fields is shown once; invalid addresses are not linked
+    expect(people('Ann Lee', 'Ann Lee <ann@example.org>')).toEqual([{ name: 'Ann Lee', email: 'ann@example.org' }])
+    expect(people(undefined, 'Ann <not an address>')).toEqual([{ name: 'Ann', email: null }])
   })
 })

@@ -1,6 +1,7 @@
-# Optional: copy to config.yaml in the project folder (the only file that is read; keep it chmod 600, it holds the
-# master key). Every value can also be set, or overridden, with an environment variable
-# PYTHIA_<SECTION>__<KEY>, e.g. PYTHIA_SERVER__DEBUG=false (lists comma-separated: a,b).
+# Optional: copy to config.yaml in the project folder (keep it chmod 600, it holds the master key), or point
+# PYTHIA_CONFIG_FILE at a file elsewhere (PYTHIA_CONFIG_FILE=none: no file). Every value can also be set, or
+# overridden, with an environment variable PYTHIA_<SECTION>__<KEY>, e.g. PYTHIA_SERVER__DEBUG=false (lists
+# comma-separated: a,b).
 
 database:
   # SQLite relative to the project folder; an absolute path needs four slashes: sqlite:////var/lib/pythia/pythia.db

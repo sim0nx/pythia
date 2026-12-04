@@ -2,12 +2,15 @@
 
 ## First administrator
 
-There are no default credentials. Create the first administrator on the command line (it prompts for the password,
-or reads it from the first line of stdin with `--password-stdin`):
+There are no default credentials. Create the first administrator on the command line:
 
 ```bash
 pythia create-admin --email admin@example.org --full-name "Admin"
 ```
+
+It prints a generated one-time password. Sign in with it in the web UI: pythia then asks for a new password (the
+password rules apply from there on). Scripts can pass their own one-time password on the first line of stdin with
+`--password-stdin`; it is not checked against the rules, and it must be changed at the first sign-in as well.
 
 Everything else is done in the web UI under Admin.
 

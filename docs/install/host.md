@@ -42,7 +42,7 @@ Edit at least `security.master_key`, `server.public_url` and, for security keys,
 cp deploy/systemd/pythia.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now pythia
-sudo -u pythia .venv/bin/pythia create-admin --email admin@example.org --full-name "Admin"
+sudo -u pythia .venv/bin/pythia create-admin --email admin@example.org --full-name "Admin"   # prints a one-time password
 ```
 
 The unit runs `scripts/serve.sh`, which migrates the database (`alembic upgrade head`) and then starts granian on

@@ -217,6 +217,8 @@ class ProjectMemberOut(pydantic.BaseModel):
     kind: `user`, `service_account` or `group`.
     subject_id: The user, service account or group.
     label: E-mail, service account name or group name.
+    name: Display name: a user's full name, else the label.
+    email: A user's e-mail address (for a mail link); None for service accounts and groups.
   """
 
   id: uuid.UUID
@@ -224,6 +226,8 @@ class ProjectMemberOut(pydantic.BaseModel):
   kind: str
   subject_id: uuid.UUID
   label: str
+  name: str
+  email: str | None
 
   @classmethod
   def of(cls, view: project_service.MemberView) -> 'ProjectMemberOut':
@@ -238,7 +242,7 @@ class ProjectMemberOut(pydantic.BaseModel):
     member = view.member
     subject = member.user_id or member.service_account_id or member.group_id
     assert subject is not None  # noqa: S101  # guaranteed by the table's CHECK constraint
-    return cls(id=member.id, role=member.role, kind=view.kind, subject_id=subject, label=view.label)
+    return cls(id=member.id, role=member.role, kind=view.kind, subject_id=subject, label=view.label, name=view.name, email=view.email)
 
 
 class MemberCreate(Strict):

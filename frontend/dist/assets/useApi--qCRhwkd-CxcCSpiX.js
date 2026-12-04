@@ -1,1 +1,0 @@
-import{l as e,u as t,vi as n}from"./index-zf9xAF22.js";function r(){return n(t)}function i(t){return n(e)}export{r as n,i as t};

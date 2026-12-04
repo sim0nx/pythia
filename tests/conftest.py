@@ -84,6 +84,12 @@ def settings(db_url: str, master_key: str, tmp_path: pathlib.Path) -> Settings:
 
 
 @pytest.fixture(autouse=True)
+def _no_config_file_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+  """Tests choose their config file themselves; a `PYTHIA_CONFIG_FILE` of the calling shell must not leak in."""
+  monkeypatch.delenv('PYTHIA_CONFIG_FILE', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def upstream(monkeypatch: pytest.MonkeyPatch) -> FakeUpstream:
   """The fake upstream index every app built in a test talks to (empty: every project is unknown upstream).
 

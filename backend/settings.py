@@ -3,8 +3,8 @@
 Sources, highest precedence first:
   1. values passed to the constructor (tests),
   2. environment variables `PYTHIA_<SECTION>__<KEY>` (e.g. `PYTHIA_SERVER__DEBUG=true`),
-  3. `config.yaml` in the project root, if it exists (optional: without it, environment variables and defaults apply).
-There is no variable pointing at another config file, and nothing is read from /etc.
+  3. the config file: `config.yaml` in the project root, if it exists (optional: without it, environment variables and
+     defaults apply). `PYTHIA_CONFIG_FILE` names another file (it must exist), or `none` for no file at all (D72).
 Unknown top-level keys are ignored; unknown keys inside a section are rejected (typos fail loudly).
 """
 
@@ -13,6 +13,7 @@ import enum
 import functools
 import json
 import logging
+import os
 import pathlib
 from typing import Annotated, Any, ClassVar, override
 
@@ -26,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 ENV_PREFIX = 'PYTHIA_'
 CONFIG_PATH = BASE_PATH / 'config.yaml'
+# names the config file instead of CONFIG_PATH; `none` = no config file (environment and defaults only)
+CONFIG_FILE_ENV = f'{ENV_PREFIX}CONFIG_FILE'
 MASTER_KEY_SIZE = 32
 
 
@@ -453,15 +456,22 @@ def load_settings(path: pathlib.Path | None = None, **overrides: Any) -> Setting
   """Load and validate the settings.
 
   Args:
-    path: Config file (tests only); defaults to `config.yaml` in the project root, which is optional.
+    path: Config file (tests only); defaults to `PYTHIA_CONFIG_FILE`, else `config.yaml` in the project root, which is
+      optional.
     **overrides: Values with the highest precedence (mainly for tests).
 
   Returns:
     The validated settings.
 
   Raises:
-    FileNotFoundError: If an explicitly given config file does not exist.
+    FileNotFoundError: If an explicitly given config file (argument or `PYTHIA_CONFIG_FILE`) does not exist.
   """
+  if path is None:
+    named = os.environ.get(CONFIG_FILE_ENV, '').strip()
+    if named.lower() == 'none':
+      return Settings(**overrides)
+    if named:
+      path = pathlib.Path(named)
   if path is not None and not path.is_file():
     raise FileNotFoundError(f'config file {path} not found')
   config_path = path or (CONFIG_PATH if CONFIG_PATH.is_file() else None)

@@ -2262,12 +2262,12 @@ export interface paths {
     }
     /**
      * Project Stats
-     * @description Downloads of one project, local or cached (whoever may read the index).
+     * @description Downloads of one project, local or cached (signed-in users and API keys, as the overview).
      *
      *     Args:
      *       project: The name.
      *       session: The database session.
-     *       _viewer: Read access check.
+     *       _principal: Signed in.
      *       days: Period length.
      *
      *     Returns:
@@ -3647,8 +3647,12 @@ export interface components {
      *       kind: `user`, `service_account` or `group`.
      *       subject_id: The user, service account or group.
      *       label: E-mail, service account name or group name.
+     *       name: Display name: a user's full name, else the label.
+     *       email: A user's e-mail address (for a mail link); None for service accounts and groups.
      */
     ProjectMemberOut: {
+      /** Email */
+      email: string | null
       /**
        * Id
        * Format: uuid
@@ -3658,6 +3662,8 @@ export interface components {
       kind: string
       /** Label */
       label: string
+      /** Name */
+      name: string
       role: components['schemas']['ProjectRole']
       /**
        * Subject Id

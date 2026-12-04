@@ -11,6 +11,7 @@ import httpx2
 
 INDEX = 'https://pypi.org/simple/'
 FILES = 'https://files.example.org/packages/'
+PROVENANCE = 'https://files.example.org/provenance/'
 
 
 @dataclasses.dataclass
@@ -33,9 +34,15 @@ class FakeProject:
 
 
 class FakeUpstream:
-  """Projects by normalized name; `down` makes every request fail; `requests` records what was asked."""
+  """Projects by normalized name; `down` makes every request fail; `requests` records what was asked.
 
-  def __init__(self) -> None:
+  The URLs default to pypi.org-like hosts (for httpx2.MockTransport); a real server (tests/test_e2e.py) passes its own.
+  """
+
+  def __init__(self, index: str = INDEX, files: str = FILES, provenance: str = PROVENANCE) -> None:
+    self.index = index
+    self.files = files
+    self.provenance = provenance
     self.projects: dict[str, FakeProject] = {}
     self.down = False
     self.html_only = False
@@ -47,15 +54,15 @@ class FakeUpstream:
     return project
 
   def page_requests(self, name: str) -> list[httpx2.Request]:
-    return [request for request in self.requests if str(request.url) == f'{INDEX}{name}/']
+    return [request for request in self.requests if str(request.url) == f'{self.index}{name}/']
 
   def file_requests(self, filename: str) -> list[httpx2.Request]:
-    return [request for request in self.requests if str(request.url) == f'{FILES}{filename}']
+    return [request for request in self.requests if str(request.url) == f'{self.files}{filename}']
 
   def _entry(self, item: FakeFile) -> dict[str, Any]:
     entry: dict[str, Any] = {
       'filename': item.filename,
-      'url': f'{FILES}{item.filename}',
+      'url': f'{self.files}{item.filename}',
       'hashes': {'sha256': hashlib.sha256(item.content).hexdigest()},
       'size': len(item.content),
       'yanked': item.yanked,
@@ -65,18 +72,18 @@ class FakeUpstream:
     if item.metadata is not None:
       entry['core-metadata'] = {'sha256': hashlib.sha256(item.metadata).hexdigest()}
     if item.provenance is not None:
-      entry['provenance'] = f'https://files.example.org/provenance/{item.filename}'
+      entry['provenance'] = f'{self.provenance}{item.filename}'
     return entry
 
   def _page(self, name: str, project: FakeProject) -> httpx2.Response:
     if self.html_only:
       links = ''.join(
-        f'<a href="{FILES}{item.filename}#sha256={hashlib.sha256(item.content).hexdigest()}"'
+        f'<a href="{self.files}{item.filename}#sha256={hashlib.sha256(item.content).hexdigest()}"'
         + (f' data-yanked="{html.escape(item.yanked)}"' if isinstance(item.yanked, str) else ' data-yanked' if item.yanked else '')
         + f'>{item.filename}</a>'
         for item in project.files
       )
-      links += '<a href="https://files.example.org/packages/nohash-1.0.tar.gz">nohash-1.0.tar.gz</a>'
+      links += f'<a href="{self.files}nohash-1.0.tar.gz">nohash-1.0.tar.gz</a>'
       body = f'<!DOCTYPE html><html><head><meta name="pypi:repository-version" content="1.0"></head><body>{links}</body></html>'.encode()
       return httpx2.Response(200, content=body, headers={'Content-Type': 'text/html'})
     data: dict[str, Any] = {'meta': {'api-version': '1.4'}, 'name': name, 'files': [self._entry(item) for item in project.files]}
@@ -91,8 +98,8 @@ class FakeUpstream:
     if self.down:
       raise httpx2.ConnectError('upstream down', request=request)
     url = str(request.url)
-    if url.startswith(INDEX):
-      name = url.removeprefix(INDEX).strip('/')
+    if url.startswith(self.index):
+      name = url.removeprefix(self.index).strip('/')
       project = self.projects.get(name)
       if project is None:
         return httpx2.Response(404)
@@ -105,12 +112,12 @@ class FakeUpstream:
   def _file(self, url: str) -> httpx2.Response:
     for project in self.projects.values():
       for item in project.files:
-        if url == f'{FILES}{item.filename}':
+        if url == f'{self.files}{item.filename}':
           return httpx2.Response(
             200, content=item.content + (b'tampered' if item.corrupt else b''), headers={'Content-Length': str(len(item.content) + (8 if item.corrupt else 0))}
           )
-        if url == f'{FILES}{item.filename}.metadata' and item.metadata is not None:
+        if url == f'{self.files}{item.filename}.metadata' and item.metadata is not None:
           return httpx2.Response(200, content=item.metadata)
-        if url == f'https://files.example.org/provenance/{item.filename}' and item.provenance is not None:
+        if url == f'{self.provenance}{item.filename}' and item.provenance is not None:
           return httpx2.Response(200, content=item.provenance)
     return httpx2.Response(404)

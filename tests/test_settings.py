@@ -64,9 +64,53 @@ def test_config_file_is_the_project_root_config_yaml(tmp_path: pathlib.Path, mon
   config = tmp_path / 'config.yaml'
   config.write_text('server: {debug: true}\n')
   monkeypatch.setattr(settings_module, 'CONFIG_PATH', config)
-  monkeypatch.setenv('PYTHIA_CONFIG', str(tmp_path / 'ignored.yaml'))  # no pointer variable
+  monkeypatch.setenv('PYTHIA_CONFIG', str(tmp_path / 'ignored.yaml'))  # not the pointer variable
 
   assert settings_module.load_settings().server.debug is True
+
+
+def test_config_file_variable_names_another_file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  root = tmp_path / 'config.yaml'
+  root.write_text('server: {debug: true}\n')
+  other = tmp_path / 'other.yaml'
+  other.write_text('server: {public_url: https://pypi.example.org}\n')
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', root)
+  monkeypatch.setenv('PYTHIA_CONFIG_FILE', str(other))
+
+  settings = settings_module.load_settings()
+
+  assert settings.server.public_url == 'https://pypi.example.org'
+  assert settings.server.debug is False  # the project root file is not read
+
+
+@pytest.mark.parametrize('value', ['none', 'None', ' NONE '])
+def test_config_file_variable_none_reads_no_file(value: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  root = tmp_path / 'config.yaml'
+  root.write_text('server: {debug: true}\n')
+  monkeypatch.setattr(settings_module, 'CONFIG_PATH', root)
+  monkeypatch.setenv('PYTHIA_CONFIG_FILE', value)
+  monkeypatch.setenv('PYTHIA_SERVER__PUBLIC_URL', 'https://pypi.example.org')
+
+  settings = settings_module.load_settings()
+
+  assert settings.config_file is None
+  assert settings.server.debug is False
+  assert settings.server.public_url == 'https://pypi.example.org'
+
+
+def test_config_file_variable_must_name_an_existing_file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setenv('PYTHIA_CONFIG_FILE', str(tmp_path / 'missing.yaml'))
+
+  with pytest.raises(FileNotFoundError, match=r'missing\.yaml'):
+    settings_module.load_settings()
+
+
+def test_explicit_path_wins_over_the_config_file_variable(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  config = tmp_path / 'given.yaml'
+  config.write_text('server: {debug: true}\n')
+  monkeypatch.setenv('PYTHIA_CONFIG_FILE', 'none')
+
+  assert settings_module.load_settings(config).server.debug is True
 
 
 def test_without_config_file_environment_and_defaults_apply(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -238,11 +238,12 @@ async def _ensure_admin_remains(session: AsyncSession) -> None:
 # --- users -----------------------------------------------------------------------------------------------------------
 
 
-async def _set_password(user: User, password: str, *, must_change: bool) -> None:
-  try:
-    passwords.check_policy(password, full_name=user.full_name, email=user.email)
-  except passwords.PasswordPolicyError as exc:
-    raise Problem(422, 'Password rejected', str(exc), problems=exc.problems) from exc
+async def _set_password(user: User, password: str, *, must_change: bool, check_policy: bool = True) -> None:
+  if check_policy:
+    try:
+      passwords.check_policy(password, full_name=user.full_name, email=user.email)
+    except passwords.PasswordPolicyError as exc:
+      raise Problem(422, 'Password rejected', str(exc), problems=exc.problems) from exc
   user.password_hash = await passwords.hash_password(password)
   user.password_changed_at = utcnow()
   user.must_change_password = must_change
@@ -277,6 +278,7 @@ async def create_user(
   allow_oidc: bool = True,
   otp_required: bool = False,
   must_change_password: bool = False,
+  check_policy: bool = True,
 ) -> User:
   """Create a user.
 
@@ -291,6 +293,8 @@ async def create_user(
     allow_oidc: OIDC logins allowed.
     otp_required: Password logins need a second factor.
     must_change_password: The password is a one-time password.
+    check_policy: Apply the password rules; only the CLI's initial admin skips them (D73: a one-time password that
+      must be changed at the first sign-in, when the rules apply).
 
   Returns:
     The new user.
@@ -315,7 +319,7 @@ async def create_user(
     role_assignments=[],
   )
   if password is not None:
-    await _set_password(user, password, must_change=must_change_password)
+    await _set_password(user, password, must_change=must_change_password, check_policy=check_policy)
   _set_roles(user, roles)
   session.add(user)
   await session.flush()

@@ -7,7 +7,6 @@ import fastapi
 import pydantic
 import sqlalchemy as sa
 
-from backend.api.reader import IndexViewer
 from backend.auth.principal import CurrentPrincipal
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
@@ -204,13 +203,13 @@ async def overview(session: DbSession, _principal: CurrentPrincipal, days: Days 
 
 
 @router.get('/stats/projects/{project}')
-async def project_stats(project: str, session: DbSession, _viewer: IndexViewer, days: Days = 30) -> ProjectStats:
-  """Downloads of one project, local or cached (whoever may read the index).
+async def project_stats(project: str, session: DbSession, _principal: CurrentPrincipal, days: Days = 30) -> ProjectStats:
+  """Downloads of one project, local or cached (signed-in users and API keys, as the overview).
 
   Args:
     project: The name.
     session: The database session.
-    _viewer: Read access check.
+    _principal: Signed in.
     days: Period length.
 
   Returns:

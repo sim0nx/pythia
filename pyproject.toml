@@ -78,9 +78,13 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
+# end-to-end tests are opt-in: `pytest -m e2e` (a later -m replaces this one)
+addopts = ["--strict-markers", "--strict-config", "-p", "no:cacheprovider", "-m", "not e2e"]
 xfail_strict = true
-markers = ["postgresql: runs against PostgreSQL (needs PYTHIA_TEST_DATABASE_URL, skipped otherwise)"]
+markers = [
+  "postgresql: runs against PostgreSQL (needs PYTHIA_TEST_DATABASE_URL, skipped otherwise)",
+  "e2e: end-to-end with the real server and uv (opt-in: pytest -m e2e)",
+]
 
 [tool.ruff]
 line-length = 160

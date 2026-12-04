@@ -68,3 +68,7 @@ jobs:
       # prettier, API types, vitest, and the committed frontend/dist rebuild check.
       - name: Run all checks
         run: uv run prek run --all-files --show-diff-on-failure
+
+      # the real server (scripts/serve.sh) and the locked uv against a fake upstream; opt-in, so not part of the hooks
+      - name: End-to-end tests
+        run: uv run pytest -q -m e2e

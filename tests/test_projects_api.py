@@ -171,9 +171,12 @@ async def test_members(client: httpx2.AsyncClient, team: Team, db: AsyncSession)
     ('owner', 'user', 'owner@example.org'),
     ('maintainer', 'user', 'maint@example.org'),
   ]
+  # display names for the project page: a user's full name with the address for a mail link
+  assert [(item['name'], item['email']) for item in listed] == [('Owner', 'owner@example.org'), ('Maint', 'maint@example.org')]
 
   added = await client.post('/api/v1/projects/demo/members', json={'role': 'maintainer', 'service_account_id': str(account.id)}, headers=headers)
   assert (added.status_code, added.json()['kind'], added.json()['label']) == (201, 'service_account', 'ci')
+  assert (added.json()['name'], added.json()['email']) == ('ci', None)
   group_owner = await client.post('/api/v1/projects/demo/members', json={'role': 'owner', 'group_id': str(group.id)}, headers=headers)
   assert group_owner.status_code == 201
   duplicate = await client.post('/api/v1/projects/demo/members', json={'role': 'owner', 'group_id': str(group.id)}, headers=headers)

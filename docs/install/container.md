@@ -44,7 +44,7 @@ install -m 600 deploy/container/pythia.env_sample .env       # then edit it
 docker compose build
 docker compose run --rm app pythia master-key generate       # put it into .env
 docker compose up -d
-docker compose exec app pythia create-admin --email admin@example.org --full-name "Admin"
+docker compose exec app pythia create-admin --email admin@example.org --full-name "Admin"   # prints a one-time password
 ```
 
 The maintenance jobs are one-shot containers started by the host, with cron or systemd timers. The compose sample
@@ -76,7 +76,7 @@ cp /path/to/checkout/deploy/systemd/pythia-*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user start pythia
 systemctl --user enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-osv-refresh.timer
-podman exec -it pythia pythia create-admin --email admin@example.org --full-name "Admin"
+podman exec pythia pythia create-admin --email admin@example.org --full-name "Admin"   # prints a one-time password
 ```
 
 `UserNS=keep-id:uid=10001,gid=10001` maps the host user to the container user, so `~/pythia/data` stays owned by the

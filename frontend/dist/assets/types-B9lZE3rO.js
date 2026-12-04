@@ -1,0 +1,1 @@
+var e=[`admin`,`project.create`,`project.claim`,`project.manage_any`,`cache.manage`,`policy.manage`,`user.manage`,`audit.read`];export{e as t};

@@ -13,12 +13,15 @@ import sqlalchemy as sa
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
+from backend.api.v1.projects import ProjectSummary, summary_of
 from backend.api.v1.schemas import Password, Strict
 from backend.auth import mfa, passwords, sessions, throttle
+from backend.auth.permissions import ProjectRole
 from backend.auth.principal import AnyPrincipal, Principal, require_session
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import AuthMethod, User, UserSession, WebAuthnCredential
+from backend.services import projects as project_service
 from backend.services import users as user_service
 
 # self-service changes need a browser session; an API key must not change passwords or second factors
@@ -177,7 +180,7 @@ async def _reauthenticate(request: fastapi.Request, session: DbSession, principa
   await throttle.succeeded(session, keys)
 
 
-async def _ensure_factor_remains(session: DbSession, user: User, removing: str) -> None:
+async def _ensure_factor_remains(session: DbSession, user: User, removing: mfa.MfaMethod) -> None:
   remaining = set(await mfa.methods(session, user)) - {removing, mfa.MfaMethod.RECOVERY}
   if await mfa.mfa_required(session, user) and not remaining:
     raise Problem(409, 'Conflict', 'a second factor is required; add another one before removing this')
@@ -414,3 +417,33 @@ async def remove_webauthn(credential_id: uuid.UUID, body: ReAuth, request: fasta
   if others == 0:
     await _ensure_factor_remains(session, user, mfa.MfaMethod.WEBAUTHN)
   await mfa.remove_webauthn(session, user, credential_id)
+
+
+class MyProject(ProjectSummary):
+  """A project the user holds a role on.
+
+  Attributes:
+    role: Owner or maintainer (directly or through a group).
+  """
+
+  role: ProjectRole
+
+
+@router.get('/projects')
+async def my_projects(session: DbSession, principal: AnyPrincipal) -> list[MyProject]:
+  """Projects the caller is owner or maintainer of ("Your projects").
+
+  Args:
+    session: The database session.
+    principal: The caller.
+
+  Returns:
+    The projects, by name.
+  """
+  roles = await project_service.roles_of(session, principal)
+  result = []
+  for project in await project_service.list_projects(session):
+    role = roles.get(project.id)
+    if role is not None:
+      result.append(MyProject(**(await summary_of(session, project)).model_dump(), role=role))
+  return result

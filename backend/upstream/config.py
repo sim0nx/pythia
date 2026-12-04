@@ -1,14 +1,15 @@
 """Upstream connection and policies: admin settings stored in the database (credentials encrypted, master key)."""
 
 import fnmatch
-from typing import Annotated, Any
+from typing import Annotated
 
 import pydantic
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.db.models import Setting
 from backend.index import names
 from backend.security.secretbox import SecretBox
+from backend.services import stored_settings
+from backend.services.settings_cache import SettingsCache
 
 UPSTREAM_SETTING = 'upstream'
 POLICY_SETTING = 'upstream_policy'
@@ -99,18 +100,28 @@ class UpstreamPolicy(pydantic.BaseModel):
     return None
 
 
-async def _load(session: AsyncSession, key: str) -> dict[str, Any]:
-  row = await session.get(Setting, key)
-  return dict(row.value) if row is not None and isinstance(row.value, dict) else {}
+async def cached_config(cache: SettingsCache) -> UpstreamConfig:
+  """The upstream connection from the worker's settings cache (request paths, D64).
+
+  Args:
+    cache: The settings cache.
+
+  Returns:
+    The configuration.
+  """
+  return UpstreamConfig.model_validate(await cache.get(UPSTREAM_SETTING))
 
 
-async def _store(session: AsyncSession, key: str, value: dict[str, Any]) -> None:
-  row = await session.get(Setting, key)
-  if row is None:
-    session.add(Setting(key=key, value=value))
-  else:
-    row.value = value
-  await session.flush()
+async def cached_policy(cache: SettingsCache) -> UpstreamPolicy:
+  """The upstream policies from the worker's settings cache (request paths, D64).
+
+  Args:
+    cache: The settings cache.
+
+  Returns:
+    The policies.
+  """
+  return UpstreamPolicy.model_validate(await cache.get(POLICY_SETTING))
 
 
 async def load_config(session: AsyncSession) -> UpstreamConfig:
@@ -122,7 +133,7 @@ async def load_config(session: AsyncSession) -> UpstreamConfig:
   Returns:
     The configuration.
   """
-  return UpstreamConfig.model_validate(await _load(session, UPSTREAM_SETTING))
+  return UpstreamConfig.model_validate(await stored_settings.load(session, UPSTREAM_SETTING))
 
 
 async def store_config(session: AsyncSession, config: UpstreamConfig) -> None:
@@ -132,7 +143,7 @@ async def store_config(session: AsyncSession, config: UpstreamConfig) -> None:
     session: The database session.
     config: The configuration (password already encrypted).
   """
-  await _store(session, UPSTREAM_SETTING, config.model_dump(mode='json'))
+  await stored_settings.store(session, UPSTREAM_SETTING, config.model_dump(mode='json'))
 
 
 async def load_policy(session: AsyncSession) -> UpstreamPolicy:
@@ -144,7 +155,7 @@ async def load_policy(session: AsyncSession) -> UpstreamPolicy:
   Returns:
     The policies.
   """
-  return UpstreamPolicy.model_validate(await _load(session, POLICY_SETTING))
+  return UpstreamPolicy.model_validate(await stored_settings.load(session, POLICY_SETTING))
 
 
 async def store_policy(session: AsyncSession, policy: UpstreamPolicy) -> None:
@@ -154,4 +165,4 @@ async def store_policy(session: AsyncSession, policy: UpstreamPolicy) -> None:
     session: The database session.
     policy: The policies.
   """
-  await _store(session, POLICY_SETTING, policy.model_dump(mode='json'))
+  await stored_settings.store(session, POLICY_SETTING, policy.model_dump(mode='json'))

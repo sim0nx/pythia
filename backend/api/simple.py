@@ -43,10 +43,10 @@ def _cache_url(sha256: str, filename: str) -> str:
 
 
 async def _upstream_detail(request: fastapi.Request, session: DbSession, name: str, content_type: str) -> fastapi.Response:
-  config = await upstream_config.load_config(session)
+  config = await upstream_config.cached_config(app_state.settings_cache(request))
   if not config.enabled:
     raise Problem(404, 'Project not found')
-  policy = await upstream_config.load_policy(session)
+  policy = await upstream_config.cached_policy(app_state.settings_cache(request))
   reason = policy.block_reason(name)
   if reason is not None:
     raise Problem(403, 'Blocked by policy', f'upstream project {name!r} is {reason} of this index')

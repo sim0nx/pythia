@@ -1,6 +1,5 @@
 """Local projects: catalogue (readable like the index, D8) and management (D11) by project role (D32)."""
 
-import asyncio
 import datetime as dt
 import uuid
 from typing import Annotated, Any
@@ -10,6 +9,7 @@ import pydantic
 
 from backend.api import state as app_state
 from backend.api.reader import IndexViewer
+from backend.api.v1.deletion import delete_after_commit
 from backend.api.v1.schemas import Strict
 from backend.auth.permissions import ProjectAction, ProjectRole
 from backend.auth.principal import CurrentPrincipal, Principal
@@ -208,7 +208,7 @@ class YankRequest(Strict):
   reason: Reason | None = None
 
 
-class MemberOut(pydantic.BaseModel):
+class ProjectMemberOut(pydantic.BaseModel):
   """A project member.
 
   Attributes:
@@ -226,7 +226,7 @@ class MemberOut(pydantic.BaseModel):
   label: str
 
   @classmethod
-  def of(cls, view: project_service.MemberView) -> 'MemberOut':
+  def of(cls, view: project_service.MemberView) -> 'ProjectMemberOut':
     """Build from a member view.
 
     Args:
@@ -257,6 +257,20 @@ class MemberCreate(Strict):
   group_id: uuid.UUID | None = None
 
 
+class MemberCandidateOut(pydantic.BaseModel):
+  """Someone who can be made a member.
+
+  Attributes:
+    kind: user, service_account or group.
+    id: Their id (use as user_id, service_account_id or group_id).
+    label: E-mail and name, or the name.
+  """
+
+  kind: str
+  id: uuid.UUID
+  label: str
+
+
 class MemberUpdate(Strict):
   """Change a member's role.
 
@@ -265,6 +279,27 @@ class MemberUpdate(Strict):
   """
 
   role: ProjectRole
+
+
+async def summary_of(session: DbSession, project: Project) -> ProjectSummary:
+  """The list entry of a project.
+
+  Args:
+    session: The database session.
+    project: The project.
+
+  Returns:
+    The summary.
+  """
+  latest = _latest(await project_service.releases_of(session, project))
+  return ProjectSummary(
+    name=project.name,
+    normalized_name=project.normalized_name,
+    status=project.status,
+    latest_version=latest.version if latest is not None else None,
+    summary=latest.summary if latest is not None else None,
+    updated_at=project.updated_at,
+  )
 
 
 def _latest(releases: list[Release]) -> Release | None:
@@ -300,15 +335,7 @@ async def _managed(session: DbSession, principal: Principal, name: str, action: 
 
 
 async def _delete_after_commit(request: fastapi.Request, session: DbSession, keys: list[str]) -> None:
-  # files go only once the rows are gone for good; a crash in between leaves orphan files, never dangling rows
-  await session.commit()
-  storage = app_state.storage(request)
-
-  def delete() -> None:
-    for key in keys:
-      storage.delete(key)
-
-  await asyncio.to_thread(delete)
+  await delete_after_commit(session, app_state.storage(request), keys)
 
 
 # --- catalogue -------------------------------------------------------------------------------------------------------
@@ -325,20 +352,7 @@ async def list_projects(session: DbSession, _viewer: IndexViewer) -> list[Projec
   Returns:
     The projects.
   """
-  result = []
-  for project in await project_service.list_projects(session):
-    latest = _latest(await project_service.releases_of(session, project))
-    result.append(
-      ProjectSummary(
-        name=project.name,
-        normalized_name=project.normalized_name,
-        status=project.status,
-        latest_version=latest.version if latest is not None else None,
-        summary=latest.summary if latest is not None else None,
-        updated_at=project.updated_at,
-      )
-    )
-  return result
+  return [await summary_of(session, project) for project in await project_service.list_projects(session)]
 
 
 @router.post('', status_code=201)
@@ -512,8 +526,27 @@ async def delete_file(project: str, filename: str, request: fastapi.Request, ses
 # --- members ---------------------------------------------------------------------------------------------------------
 
 
+@router.get('/{project}/member-candidates')
+async def member_candidates(
+  project: str, session: DbSession, principal: CurrentPrincipal, q: Annotated[str, fastapi.Query(min_length=2, max_length=100)]
+) -> list[MemberCandidateOut]:
+  """Find users, service accounts and groups to add as members (owners).
+
+  Args:
+    project: The name.
+    session: The database session.
+    principal: The caller.
+    q: Part of an e-mail address or name (at least 2 characters).
+
+  Returns:
+    Up to 10 of each kind.
+  """
+  await _managed(session, principal, project, ProjectAction.MEMBERS)
+  return [MemberCandidateOut(kind=item.kind, id=item.id, label=item.label) for item in await project_service.member_candidates(session, q)]
+
+
 @router.get('/{project}/members')
-async def list_members(project: str, session: DbSession, _viewer: IndexViewer) -> list[MemberOut]:
+async def list_members(project: str, session: DbSession, _viewer: IndexViewer) -> list[ProjectMemberOut]:
   """Owners and maintainers (users, service accounts, groups).
 
   Args:
@@ -525,16 +558,16 @@ async def list_members(project: str, session: DbSession, _viewer: IndexViewer) -
     The members, owners first.
   """
   row = await project_service.get_project(session, project)
-  return [MemberOut.of(view) for view in await project_service.members_of(session, row)]
+  return [ProjectMemberOut.of(view) for view in await project_service.members_of(session, row)]
 
 
-async def _member_out(session: DbSession, project: Project, member_id: uuid.UUID) -> MemberOut:
+async def _member_out(session: DbSession, project: Project, member_id: uuid.UUID) -> ProjectMemberOut:
   views = await project_service.members_of(session, project)
-  return next(MemberOut.of(view) for view in views if view.member.id == member_id)
+  return next(ProjectMemberOut.of(view) for view in views if view.member.id == member_id)
 
 
 @router.post('/{project}/members', status_code=201)
-async def add_member(project: str, body: MemberCreate, session: DbSession, principal: CurrentPrincipal) -> MemberOut:
+async def add_member(project: str, body: MemberCreate, session: DbSession, principal: CurrentPrincipal) -> ProjectMemberOut:
   """Grant a project role (owners).
 
   Args:
@@ -552,7 +585,7 @@ async def add_member(project: str, body: MemberCreate, session: DbSession, princ
 
 
 @router.patch('/{project}/members/{member_id}')
-async def change_member(project: str, member_id: uuid.UUID, body: MemberUpdate, session: DbSession, principal: CurrentPrincipal) -> MemberOut:
+async def change_member(project: str, member_id: uuid.UUID, body: MemberUpdate, session: DbSession, principal: CurrentPrincipal) -> ProjectMemberOut:
   """Change a member's role (owners); the last owner cannot be demoted.
 
   Args:

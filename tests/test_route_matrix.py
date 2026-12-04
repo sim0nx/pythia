@@ -17,6 +17,7 @@ pytestmark = pytest.mark.anyio
 # (method, path template) of routes that anonymous callers may use; everything else must answer 401/403/404/405
 PUBLIC = {
   ('GET', '/healthz'),
+  ('GET', '/api/v1/instance'),
   ('POST', '/api/v1/auth/login'),
   ('GET', '/api/v1/auth/providers'),
   ('GET', '/api/v1/auth/oidc/login'),
@@ -31,6 +32,8 @@ INDEX_READ = {
   ('GET', '/files/cache/{prefix}/{sha256}/{filename}'),
   ('HEAD', '/files/cache/{prefix}/{sha256}/{filename}'),
   ('GET', '/api/v1/upstream/projects/{project}'),
+  ('GET', '/api/v1/stats/projects/{project}'),
+  ('GET', '/api/v1/search'),
   ('GET', '/api/v1/projects'),
   ('GET', '/api/v1/projects/{project}'),
   ('GET', '/api/v1/projects/{project}/releases/{version}'),

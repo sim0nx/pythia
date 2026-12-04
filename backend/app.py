@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 
@@ -14,6 +15,8 @@ from backend.api.proxy import ProxyHeadersMiddleware
 from backend.auth.oidc import OidcClient
 from backend.db.engine import Database
 from backend.security.secretbox import SecretBox
+from backend.services.downloads import DownloadCounter
+from backend.services.settings_cache import SettingsCache, run_listener
 from backend.settings import Settings, get_settings
 from backend.storage.filesystem import FileSystemStorage
 from backend.upstream.client import UpstreamClient
@@ -39,7 +42,13 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
 
   @contextlib.asynccontextmanager
   async def lifespan(_app: fastapi.FastAPI) -> AsyncGenerator[None]:
+    flusher = asyncio.create_task(_app.state.downloads.run())
+    listener = asyncio.create_task(run_listener(_app.state.settings_cache))
     yield
+    for task in (listener, flusher):
+      task.cancel()
+      with contextlib.suppress(asyncio.CancelledError):
+        await task
     await _app.state.upstream.close()
     await database.dispose()
 
@@ -59,6 +68,8 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
   app.state.storage = FileSystemStorage(settings.storage.local_path)
   app.state.cache_storage = FileSystemStorage(settings.storage.cache_path)
   app.state.upstream = UpstreamClient(secretbox)
+  app.state.downloads = DownloadCounter(database)
+  app.state.settings_cache = SettingsCache(database, settings.storage.path / '.settings-stamp', settings.database.settings_check_seconds)
 
   problems.install(app)
   # innermost: records state-changing API requests after the response, with the principal the handlers resolved

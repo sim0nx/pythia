@@ -6,6 +6,9 @@ database:
   # SQLite relative to the project folder; an absolute path needs four slashes: sqlite:////var/lib/pythia/pythia.db
   # PostgreSQL: postgresql://pythia:<password>@db.example.org/pythia
   url: sqlite:///data/pythia.db
+  # settings changed in the web UI reach the other workers: PostgreSQL notifies them at once (LISTEN/NOTIFY);
+  # other databases use a stamp file under storage.path, checked at most this often (seconds; 0 = every request)
+  settings_check_seconds: 1800
 
 security:
   # required, pythia refuses to start without it; create with: pythia master-key generate
@@ -20,6 +23,9 @@ server:
   # connections over the Unix socket come from the proxy (socket mode 0660)
   trust_unix_socket: true
   debug: false
+  # optional (public read mode only): stored files are answered with a 302 to this URL, where the reverse proxy
+  # serves storage.path (local/ and cache/); downloads are still counted
+  # public_files_url: /files-direct
 
 index:
   # public: anyone may read the index; authenticated: pip/uv need an API key (HTTP Basic, any username)
@@ -32,6 +38,13 @@ storage:
 limits:
   max_upload_mb: 512
   max_body_kb: 1024
+
+# how long history is kept; `pythia prune` (run by a timer) deletes older rows
+prune:
+  audit_days: 365
+  downloads_days: 400
+  # stored upstream pages nobody asked for in this many days and without cached files
+  upstream_pages_days: 90
 
 session:
   idle_timeout_minutes: 30

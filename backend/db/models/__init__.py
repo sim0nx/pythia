@@ -6,6 +6,7 @@ from backend.db.models.auth import AuthMethod, LoginThrottle, RecoveryCode, Sess
 from backend.db.models.oidc import LinkedVia, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping
 from backend.db.models.project import DistributionFile, PackageType, Project, ProjectMember, ProjectStatus, Release
 from backend.db.models.setting import Setting
+from backend.db.models.stats import CacheTrafficDaily, DownloadDaily
 from backend.db.models.upstream import OsvAdvisory, OsvAffected, UpstreamFile, UpstreamProject
 from backend.db.models.user import Group, GroupMember, Role, RolePermission, RoleSource, User, UserRole, UserStatus
 
@@ -13,7 +14,9 @@ __all__ = [
   'ApiKey',
   'AuditEvent',
   'AuthMethod',
+  'CacheTrafficDaily',
   'DistributionFile',
+  'DownloadDaily',
   'Group',
   'GroupMember',
   'LinkedVia',

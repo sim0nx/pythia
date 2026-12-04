@@ -12,7 +12,19 @@ from backend.api.problems import Problem
 from backend.auth.permissions import PROJECT_ACTIONS, GlobalPermission, ProjectAction, ProjectRole
 from backend.auth.principal import Principal, PrincipalKind
 from backend.db.base import utcnow
-from backend.db.models import DistributionFile, Group, GroupMember, Project, ProjectMember, ProjectStatus, Release, ServiceAccount, User
+from backend.db.models import (
+  DistributionFile,
+  Group,
+  GroupMember,
+  Project,
+  ProjectMember,
+  ProjectStatus,
+  Release,
+  ServiceAccount,
+  ServiceAccountStatus,
+  User,
+  UserStatus,
+)
 from backend.index import names
 from backend.upstream import cache as upstream_cache
 from backend.upstream import config as upstream_config
@@ -51,6 +63,83 @@ async def project_role(session: AsyncSession, principal: Principal, project: Pro
   if ProjectRole.OWNER in roles:
     return ProjectRole.OWNER
   return ProjectRole.MAINTAINER if roles else None
+
+
+async def roles_of(session: AsyncSession, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
+  """The strongest project role per project the principal holds, directly or through a group.
+
+  Args:
+    session: The database session.
+    principal: The caller.
+
+  Returns:
+    Project id -> role.
+  """
+  if principal.kind == PrincipalKind.USER:
+    direct = ProjectMember.user_id == principal.id
+    groups = sa.select(GroupMember.group_id).where(GroupMember.user_id == principal.id)
+  elif principal.kind == PrincipalKind.SERVICE_ACCOUNT:
+    direct = ProjectMember.service_account_id == principal.id
+    groups = sa.select(GroupMember.group_id).where(GroupMember.service_account_id == principal.id)
+  else:
+    return {}
+  result: dict[uuid.UUID, ProjectRole] = {}
+  for project_id, role in await session.execute(
+    sa.select(ProjectMember.project_id, ProjectMember.role).where(sa.or_(direct, ProjectMember.group_id.in_(groups)))
+  ):
+    if result.get(project_id) != ProjectRole.OWNER:
+      result[project_id] = role
+  return result
+
+
+@dataclasses.dataclass(frozen=True)
+class MemberCandidate:
+  """Someone who can be made a project member.
+
+  Attributes:
+    kind: user, service_account or group.
+    id: Their id.
+    label: E-mail and name, or the name.
+  """
+
+  kind: str
+  id: uuid.UUID
+  label: str
+
+
+async def member_candidates(session: AsyncSession, query: str, limit: int = 10) -> list[MemberCandidate]:
+  """Active users, active service accounts and groups whose e-mail or name contains `query`.
+
+  Args:
+    session: The database session.
+    query: Text to find (case-insensitive).
+    limit: Maximum results per kind.
+
+  Returns:
+    The candidates.
+  """
+  needle = query.lower()
+  users = await session.scalars(
+    sa.select(User)
+    .where(
+      User.status == UserStatus.ACTIVE,
+      sa.or_(sa.func.lower(User.email).contains(needle, autoescape=True), sa.func.lower(User.full_name).contains(needle, autoescape=True)),
+    )
+    .order_by(User.email)
+    .limit(limit)
+  )
+  accounts = await session.scalars(
+    sa.select(ServiceAccount)
+    .where(ServiceAccount.status == ServiceAccountStatus.ACTIVE, sa.func.lower(ServiceAccount.name).contains(needle, autoescape=True))
+    .order_by(ServiceAccount.name)
+    .limit(limit)
+  )
+  groups = await session.scalars(sa.select(Group).where(sa.func.lower(Group.name).contains(needle, autoescape=True)).order_by(Group.name).limit(limit))
+  return [
+    *(MemberCandidate('user', user.id, f'{user.full_name} <{user.email}>') for user in users),
+    *(MemberCandidate('service_account', account.id, account.name) for account in accounts),
+    *(MemberCandidate('group', group.id, group.name) for group in groups),
+  ]
 
 
 async def allowed_actions(session: AsyncSession, principal: Principal, project: Project) -> frozenset[ProjectAction]:

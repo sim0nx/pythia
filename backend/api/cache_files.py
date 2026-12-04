@@ -19,11 +19,13 @@ import httpx2
 import sqlalchemy as sa
 
 from backend.api import state as app_state
+from backend.api.files import public_location
 from backend.api.problems import Problem
 from backend.api.reader import IndexReader
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import UpstreamFile, UpstreamProject
+from backend.services.downloads import CACHE, DownloadCounter
 from backend.settings import ReadMode
 from backend.storage.filesystem import FileSystemStorage, PendingWrite
 from backend.upstream import cache as upstream_cache
@@ -94,7 +96,14 @@ class _Target:
 
 
 async def _download(
-  request: fastapi.Request, download: _Download, pending: PendingWrite, response: httpx2.Response, stack: contextlib.AsyncExitStack, *, target: _Target
+  request: fastapi.Request,
+  download: _Download,
+  pending: PendingWrite,
+  response: httpx2.Response,
+  stack: contextlib.AsyncExitStack,
+  *,
+  target: _Target,
+  counter: DownloadCounter,
 ) -> None:
   event = _downloads[target.key]
   digest = hashlib.sha256()
@@ -106,6 +115,7 @@ async def _download(
       size += len(chunk)
       await asyncio.to_thread(pending.write, chunk)
       await download.send(chunk)
+    counter.upstream_bytes(size)
     if hmac.compare_digest(digest.hexdigest(), target.sha256):
       await asyncio.to_thread(pending.commit)
       stored = True
@@ -145,7 +155,7 @@ async def _stream_and_store(
     raise Problem(502, 'Upstream download failed', str(exc)) from exc
   download = _Download()
   target = _Target(key, row.id, row.filename, row.sha256)
-  task = asyncio.create_task(_download(request, download, pending, response, stack, target=target))
+  task = asyncio.create_task(_download(request, download, pending, response, stack, target=target, counter=app_state.downloads(request)))
   _tasks.add(task)
   task.add_done_callback(_tasks.discard)
 
@@ -206,11 +216,11 @@ async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.
       .where(UpstreamFile.sha256 == sha256, UpstreamFile.filename == base)
     )
   ).first()
-  config = await upstream_config.load_config(session)
+  config = await upstream_config.cached_config(app_state.settings_cache(request))
   if found is None or not config.enabled:
     raise Problem(404, 'File not found')
   row, project = found
-  policy = await upstream_config.load_policy(session)
+  policy = await upstream_config.cached_policy(app_state.settings_cache(request))
   reason = policy.block_reason(project.normalized_name)
   if reason is not None:
     raise Problem(403, 'Blocked by policy', f'upstream project {project.normalized_name!r} is {reason} of this index')
@@ -229,19 +239,31 @@ async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.
         raise Problem(404, 'File not found')
       url = row.provenance_url if suffix == PROVENANCE_SUFFIX and row.provenance_url is not None else f'{row.url}{METADATA_SUFFIX}'
       await _small_document(storage, client, config, key=key, url=url, sha256=row.metadata_sha256 if suffix == METADATA_SUFFIX else None)
+    location = public_location(app_state.settings(request), 'cache', key)
+    if location is not None:
+      return fastapi.responses.RedirectResponse(location, status_code=302)
     media_type = 'application/json' if suffix == PROVENANCE_SUFFIX else 'application/octet-stream'
     return fastapi.responses.FileResponse(storage.path(key), media_type=media_type, headers=_headers(request))
 
   waiting = _downloads.get(key)
   if waiting is not None:
     await waiting.wait()
+  counter = app_state.downloads(request)
   if await asyncio.to_thread(storage.exists, key):
     now = utcnow()
     if row.last_download_at is None or now - row.last_download_at >= DOWNLOAD_TOUCH_INTERVAL:
       row.last_download_at = now
+    if request.method == 'GET':
+      counter.record(CACHE, project.normalized_name, base)
+      counter.cache_hit()
+    location = public_location(app_state.settings(request), 'cache', key)
+    if location is not None:
+      return fastapi.responses.RedirectResponse(location, status_code=302)
     return fastapi.responses.FileResponse(storage.path(key), media_type='application/octet-stream', headers=_headers(request))
   if request.method == 'HEAD':
     return fastapi.Response(status_code=200, media_type='application/octet-stream', headers=_headers(request))
   # the response streams after this handler returned: end the request's transaction now
   await session.commit()
+  counter.record(CACHE, project.normalized_name, base)
+  counter.cache_miss()
   return await _stream_and_store(request, storage, client, config, row=row, key=key)

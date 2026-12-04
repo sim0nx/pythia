@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import getpass
+import pathlib
 import sys
 from collections.abc import Sequence
 
@@ -102,6 +103,126 @@ def _osv_refresh(args: argparse.Namespace) -> int:
   return asyncio.run(_osv_refresh_async(args.file, args.url))
 
 
+async def _prune_async() -> int:
+  from backend.db.engine import Database  # noqa: PLC0415  # keep CLI start-up light
+  from backend.services import audit, downloads, housekeeping  # noqa: PLC0415
+  from backend.settings import get_settings  # noqa: PLC0415
+
+  settings = get_settings()
+  database = Database(settings.database.url)
+  try:
+    async with database.session() as session:
+      counts = {
+        'audit_event': await audit.prune(session, settings.prune.audit_days),
+        'download_statistics': await downloads.prune(session, settings.prune.downloads_days),
+        'upstream_project': await housekeeping.prune_upstream_pages(session, settings.prune.upstream_pages_days),
+        **await housekeeping.prune_auth_state(session),
+      }
+      await session.commit()
+  finally:
+    await database.dispose()
+  print(', '.join(f'{name}: {count}' for name, count in counts.items()))  # noqa: T201
+  return 0
+
+
+def _prune(_args: argparse.Namespace) -> int:
+  return asyncio.run(_prune_async())
+
+
+def _delete_keys(root: pathlib.Path, keys: list[str]) -> None:
+  from backend.storage.filesystem import FileSystemStorage  # noqa: PLC0415
+
+  storage = FileSystemStorage(root)
+  for key in keys:
+    storage.delete(key)
+
+
+async def _retention_async(projects: list[str] | None, *, dry_run: bool) -> int:
+  from backend.api.problems import Problem  # noqa: PLC0415  # keep CLI start-up light
+  from backend.auth.principal import system_principal  # noqa: PLC0415
+  from backend.db.base import utcnow  # noqa: PLC0415
+  from backend.db.engine import Database  # noqa: PLC0415
+  from backend.services import audit, retention  # noqa: PLC0415
+  from backend.services import projects as project_service  # noqa: PLC0415
+  from backend.settings import get_settings  # noqa: PLC0415
+
+  settings = get_settings()
+  database = Database(settings.database.url)
+  now = utcnow()
+  try:
+    async with database.session() as session:
+      try:
+        selected = (
+          [await project_service.get_project(session, name) for name in projects] if projects is not None else await project_service.list_projects(session)
+        )
+      except Problem as exc:
+        print(f'error: {exc}', file=sys.stderr)  # noqa: T201
+        return 1
+      if dry_run:
+        candidates = [item for project in selected for item in await retention.preview(session, project, now)]
+        keys: list[str] = []
+      else:
+        candidates, keys = await retention.apply(session, selected, now)
+        if candidates:
+          audit.record(
+            session,
+            'retention.apply',
+            actor=system_principal('system:retention'),
+            details={'releases': [f'{item.project} {item.version}' for item in candidates], 'bytes': sum(item.size for item in candidates)},
+          )
+        await session.commit()
+  finally:
+    await database.dispose()
+  await asyncio.to_thread(_delete_keys, settings.storage.local_path, keys)
+  verb = 'would delete' if dry_run else 'deleted'
+  for item in candidates:
+    print(f'{verb} {item.project} {item.version} ({item.files} files, {item.size} bytes; {", ".join(item.reasons)})')  # noqa: T201
+  print(f'{len(candidates)} releases {"would be deleted" if dry_run else "deleted"}')  # noqa: T201
+  return 0
+
+
+def _retention(args: argparse.Namespace) -> int:
+  return asyncio.run(_retention_async(args.project, dry_run=args.dry_run))
+
+
+async def _cache_evict_async(*, dry_run: bool) -> int:
+  from backend.auth.principal import system_principal  # noqa: PLC0415  # keep CLI start-up light
+  from backend.db.base import utcnow  # noqa: PLC0415
+  from backend.db.engine import Database  # noqa: PLC0415
+  from backend.services import audit, eviction  # noqa: PLC0415
+  from backend.settings import get_settings  # noqa: PLC0415
+
+  settings = get_settings()
+  database = Database(settings.database.url)
+  now = utcnow()
+  try:
+    async with database.session() as session:
+      if dry_run:
+        candidates, keys = await eviction.preview(session, now), []
+      else:
+        candidates, keys = await eviction.apply(session, now)
+        if candidates:
+          audit.record(
+            session,
+            'cache.evict',
+            actor=system_principal('system:eviction'),
+            details={'files': len(candidates), 'bytes': sum(item.size for item in candidates)},
+          )
+        await session.commit()
+  finally:
+    await database.dispose()
+  await asyncio.to_thread(_delete_keys, settings.storage.cache_path, keys)
+  verb = 'would evict' if dry_run else 'evicted'
+  for item in candidates:
+    print(f'{verb} {item.filename} ({item.size} bytes; {", ".join(item.reasons)})')  # noqa: T201
+  print(f'{len(candidates)} files ({sum(item.size for item in candidates)} bytes) {"would be evicted" if dry_run else "evicted"}')  # noqa: T201
+  return 0
+
+
+def _cache_evict(args: argparse.Namespace) -> int:
+  return asyncio.run(_cache_evict_async(dry_run=args.dry_run))
+
+
 def build_parser() -> argparse.ArgumentParser:
   """Argument parser with all sub-commands.
 
@@ -127,6 +248,19 @@ def build_parser() -> argparse.ArgumentParser:
   osv_refresh.add_argument('--file', help='import this all.zip instead of downloading it')
   osv_refresh.add_argument('--url', default='https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip', help='export to download')
   osv_refresh.set_defaults(func=_osv_refresh)
+
+  prune = commands.add_parser('prune', help='delete old audit events, statistics and upstream pages, expired sessions and login state (run by a timer)')
+  prune.set_defaults(func=_prune)
+
+  retention = commands.add_parser('retention', help='delete local releases according to the retention rules (run by a timer)')
+  retention.add_argument('--project', '-p', action='append', metavar='NAME', help='only this project (repeatable; default: all)')
+  retention.add_argument('--dry-run', action='store_true', help='only list what would be deleted')
+  retention.set_defaults(func=_retention)
+
+  cache_commands = commands.add_parser('cache', help='the upstream cache').add_subparsers(dest='cache_command', required=True)
+  cache_evict = cache_commands.add_parser('evict', help='evict cached upstream files according to the eviction rules (run by a timer)')
+  cache_evict.add_argument('--dry-run', action='store_true', help='only list what would be evicted')
+  cache_evict.set_defaults(func=_cache_evict)
 
   return parser
 

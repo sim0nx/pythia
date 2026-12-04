@@ -2,7 +2,24 @@
 
 import fastapi
 
-from backend.api.v1 import api_keys, auth, groups, me, oidc, projects, roles, security_settings, upstream, users
+from backend.api.v1 import (
+  api_keys,
+  audit_log,
+  auth,
+  cache,
+  groups,
+  instance,
+  me,
+  oidc,
+  projects,
+  retention,
+  roles,
+  search,
+  security_settings,
+  stats,
+  upstream,
+  users,
+)
 
 router = fastapi.APIRouter(prefix='/api/v1')
 router.include_router(auth.router)
@@ -15,3 +32,9 @@ router.include_router(groups.router)
 router.include_router(security_settings.router)
 router.include_router(projects.router)
 router.include_router(upstream.router)
+router.include_router(retention.router)
+router.include_router(cache.router)
+router.include_router(stats.router)
+router.include_router(audit_log.router)
+router.include_router(instance.router)
+router.include_router(search.router)

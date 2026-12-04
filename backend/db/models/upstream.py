@@ -20,6 +20,7 @@ class UpstreamProject(UUIDPrimaryKeyMixin, Base):
     etag: ETag of the last response, for conditional requests.
     fetched_at: Last successful contact with upstream for this project (start of the TTL).
     last_requested_at: Last time a client asked for the page.
+    pinned: Exempt from cache eviction (D5).
   """
 
   __tablename__ = 'upstream_project'
@@ -30,6 +31,7 @@ class UpstreamProject(UUIDPrimaryKeyMixin, Base):
   etag: orm.Mapped[str | None] = orm.mapped_column(sa.String(500))
   fetched_at: orm.Mapped[dt.datetime]
   last_requested_at: orm.Mapped[dt.datetime | None]
+  pinned: orm.Mapped[bool] = orm.mapped_column(default=False, server_default=sa.false())
 
 
 class UpstreamFile(UUIDPrimaryKeyMixin, Base):

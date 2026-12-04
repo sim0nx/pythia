@@ -1,14 +1,16 @@
-import '@fontsource/inter/400.css'
-import '@fontsource/inter/500.css'
-import '@fontsource/inter/700.css'
-import '@fontsource/jetbrains-mono/400.css'
-
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 
-import App from '@/App.vue'
-import { createAppI18n } from '@/plugins/i18n'
-import { createAppVuetify } from '@/plugins/vuetify'
-import { createAppRouter } from '@/router'
+import './styles/console.css'
 
-createApp(App).use(createPinia()).use(createAppRouter()).use(createAppI18n()).use(createAppVuetify()).mount('#app')
+import App from './App.vue'
+import { i18n } from './i18n'
+import vuetify from './plugins/vuetify'
+import { router } from './router'
+
+const app = createApp(App)
+app.use(createPinia())
+app.use(i18n)
+app.use(vuetify)
+app.use(router)
+app.mount('#app')

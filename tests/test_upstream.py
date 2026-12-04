@@ -60,15 +60,17 @@ async def page(client: httpx2.AsyncClient, name: str = 'requests', **headers: st
   return response.json()
 
 
-async def set_config(db: AsyncSession, **changes: Any) -> None:
+async def set_config(app: fastapi.FastAPI, db: AsyncSession, **changes: Any) -> None:
   config = await upstream_config.load_config(db)
   await upstream_config.store_config(db, config.model_copy(update=changes))
   await db.commit()
+  await app.state.settings_cache.changed()
 
 
-async def set_policy(db: AsyncSession, **changes: Any) -> None:
+async def set_policy(app: fastapi.FastAPI, db: AsyncSession, **changes: Any) -> None:
   await upstream_config.store_policy(db, upstream_config.UpstreamPolicy(**changes))
   await db.commit()
+  await app.state.settings_cache.changed()
 
 
 # --- pages -----------------------------------------------------------------------------------------------------------
@@ -92,8 +94,8 @@ async def test_pass_through_page_is_rewritten_to_the_cache(client: httpx2.AsyncC
   assert len(requests_upstream.requests) == 1  # served from the stored page within the TTL
 
 
-async def test_revalidation_after_ttl_uses_etag(client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
-  await set_config(db, page_ttl_seconds=0)
+async def test_revalidation_after_ttl_uses_etag(app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
+  await set_config(app, db, page_ttl_seconds=0)
   await page(client)
 
   await page(client)
@@ -114,8 +116,8 @@ async def test_unknown_upstream_project_is_404_and_remembered(client: httpx2.Asy
   assert (row.normalized_name, row.found) == ('nothing', False)
 
 
-async def test_offline_mode_serves_stale_pages(client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
-  await set_config(db, page_ttl_seconds=0)
+async def test_offline_mode_serves_stale_pages(app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
+  await set_config(app, db, page_ttl_seconds=0)
   await page(client)
   requests_upstream.down = True
 
@@ -147,16 +149,16 @@ async def test_local_project_shadows_upstream(client: httpx2.AsyncClient, reques
   assert requests_upstream.requests == []
 
 
-async def test_disabled_upstream(client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
-  await set_config(db, enabled=False)
+async def test_disabled_upstream(app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
+  await set_config(app, db, enabled=False)
 
   assert (await client.get('/simple/requests/', headers=JSON)).status_code == 404
   assert requests_upstream.requests == []
 
 
-async def test_status_markers_are_mirrored(client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
+async def test_status_markers_are_mirrored(app: fastapi.FastAPI, client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
   project = upstream.add('evil', FakeFile('evil-1.0.tar.gz', b'evil', OLD), status='deprecated', status_reason='old')
-  await set_config(db, page_ttl_seconds=0)
+  await set_config(app, db, page_ttl_seconds=0)
   url = (await page(client, 'evil'))['files'][0]['url']
   assert (await page(client, 'evil'))['project-status'] == {'status': 'deprecated', 'reason': 'old'}
   assert (await client.get(url)).status_code == 200  # cached now
@@ -276,36 +278,36 @@ async def test_names_taken_upstream_need_claim(client: httpx2.AsyncClient, reque
   assert requests_upstream.page_requests('fresh')
 
 
-async def test_name_check_fails_closed(client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
+async def test_name_check_fails_closed(app: fastapi.FastAPI, client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
   publisher = await make_key(db, await make_user(db, 'pub@example.org', BuiltinRole.PUBLISHER))
   admin = await make_key(db, await make_user(db, 'root@example.org', BuiltinRole.ADMIN))
   upstream.down = True
 
   assert (await upload(client, publisher, wheel('fresh', '0.1'))).status_code == 503
   assert (await upload(client, admin, wheel('fresh', '0.1'))).status_code == 200  # project.claim needs no check
-  await set_config(db, enabled=False)
+  await set_config(app, db, enabled=False)
   assert (await upload(client, publisher, wheel('other', '0.1'))).status_code == 200
 
 
 # --- policies --------------------------------------------------------------------------------------------------------
 
 
-async def test_allow_and_deny_lists(client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
+async def test_allow_and_deny_lists(app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
   url = (await page(client))['files'][0]['url']
-  await set_policy(db, deny=['Req*'])
+  await set_policy(app, db, deny=['Req*'])
 
   blocked = await client.get('/simple/requests/', headers=JSON)
   assert blocked.status_code == 403
   assert 'deny list' in blocked.json()['detail']
   assert (await client.get(url)).status_code == 403
 
-  await set_policy(db, allow=['numpy', 'requests'])
+  await set_policy(app, db, allow=['numpy', 'requests'])
   assert (await client.get('/simple/requests/', headers=JSON)).status_code == 200
   requests_upstream.add('flask')
   assert (await client.get('/simple/flask/', headers=JSON)).status_code == 403
 
 
-async def test_minimum_release_age(client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
+async def test_minimum_release_age(app: fastapi.FastAPI, client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
   now = utcnow()
   upstream.add(
     'requests',
@@ -313,7 +315,7 @@ async def test_minimum_release_age(client: httpx2.AsyncClient, upstream: FakeUps
     *files_of('2.32.0', uploaded=now - dt.timedelta(days=1)),
     FakeFile('requests-2.30.0.tar.gz', b'unknown age', None),
   )
-  await set_policy(db, min_age_days=7)
+  await set_policy(app, db, min_age_days=7)
 
   data = await page(client)
 
@@ -371,13 +373,13 @@ async def import_advisories(db: AsyncSession) -> None:
 
 
 @pytest.mark.usefixtures('requests_upstream')
-async def test_hide_malicious_releases(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+async def test_hide_malicious_releases(app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession) -> None:
   await import_advisories(db)
   assert await db.scalar(sa.select(sa.func.count()).select_from(OsvAdvisory)) == 2
   assert await db.scalar(sa.select(sa.func.count()).select_from(OsvAffected)) == 2
 
   assert (await page(client))['versions'] == ['2.31.0', '2.32.0']  # hiding is off by default
-  await set_policy(db, hide_malicious=True)
+  await set_policy(app, db, hide_malicious=True)
   data = await page(client)
 
   assert data['versions'] == ['2.31.0']  # GHSA-xxxx affects 2.31.0 but only MAL-* hides (D57)

@@ -1,6 +1,7 @@
 """Second factors: TOTP (RFC 6238), single-use recovery codes, WebAuthn; MFA enforcement."""
 
 import base64
+import enum
 import hmac
 import json
 import secrets
@@ -31,7 +32,7 @@ MAX_RECOVERY_CODE_LENGTH = 20
 REQUIRE_MFA_SETTING = 'security.require_mfa'
 
 
-class MfaMethod:
+class MfaMethod(enum.StrEnum):
   """Names used in the API.
 
   Attributes:
@@ -93,7 +94,7 @@ async def _count(session: AsyncSession, query: sa.Select[Any]) -> int:
   return await session.scalar(sa.select(sa.func.count()).select_from(query.subquery())) or 0
 
 
-async def methods(session: AsyncSession, user: User) -> list[str]:
+async def methods(session: AsyncSession, user: User) -> list[MfaMethod]:
   """Second factors the user has set up (recovery codes count only next to a real factor).
 
   Args:
@@ -103,7 +104,7 @@ async def methods(session: AsyncSession, user: User) -> list[str]:
   Returns:
     The method names.
   """
-  found = []
+  found: list[MfaMethod] = []
   totp = await session.get(TotpCredential, user.id)
   if totp is not None and totp.confirmed_at is not None:
     found.append(MfaMethod.TOTP)

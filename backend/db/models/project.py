@@ -49,6 +49,8 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Project status marker.
     status_reason: Optional reason shown with the status.
     created_by_label: Who created it (e-mail or service account name; kept when the account is deleted).
+    retention: Retention override of the project (D58): None = the global default; otherwise
+      `{'mode': 'off'}` or `{'mode': 'custom', 'keep_versions': .., 'unused_days': .., 'max_age_days': ..}`.
     releases: Releases of the project.
     members: Users, service accounts and groups holding a project role.
   """
@@ -60,6 +62,7 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
   status: orm.Mapped[ProjectStatus] = orm.mapped_column(enum_column(ProjectStatus, 'project_status'), default=ProjectStatus.ACTIVE)
   status_reason: orm.Mapped[str | None] = orm.mapped_column(sa.String(500))
   created_by_label: orm.Mapped[str | None] = orm.mapped_column(sa.String(320))
+  retention: orm.Mapped[Any] = orm.mapped_column(sa.JSON, nullable=True)
 
   releases: orm.Mapped[list['Release']] = orm.relationship(back_populates='project', cascade='all, delete-orphan', passive_deletes=True, lazy='raise')
   members: orm.Mapped[list['ProjectMember']] = orm.relationship(back_populates='project', cascade='all, delete-orphan', passive_deletes=True, lazy='raise')
@@ -125,6 +128,7 @@ class DistributionFile(UUIDPrimaryKeyMixin, Base):
     uploaded_by_service_account_id: Uploading service account, if any.
     uploaded_by_label: Uploader's e-mail or name (kept when the account is deleted).
     uploaded_via: The upload client's User-Agent.
+    last_download_at: Last download (written by the statistics flush; None = never downloaded).
     release: The release.
   """
 
@@ -144,6 +148,7 @@ class DistributionFile(UUIDPrimaryKeyMixin, Base):
   uploaded_by_service_account_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('service_account.id', ondelete='SET NULL'), index=True)
   uploaded_by_label: orm.Mapped[str | None] = orm.mapped_column(sa.String(320))
   uploaded_via: orm.Mapped[str | None] = orm.mapped_column(sa.String(300))
+  last_download_at: orm.Mapped[dt.datetime | None]
 
   release: orm.Mapped[Release] = orm.relationship(back_populates='files', lazy='raise')
 

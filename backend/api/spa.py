@@ -18,7 +18,9 @@ import fastapi.routing
 import fastapi.staticfiles
 from starlette.routing import Match
 
+from backend.api import state as app_state
 from backend.api.problems import Problem
+from backend.api.v1.instance import ui_options
 
 if TYPE_CHECKING:
   import pathlib
@@ -34,11 +36,12 @@ RESERVED_PREFIXES = ('api', 'simple', 'files', 'legacy', 'assets', 'healthz')
 ASSET_HEADERS = {'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff'}
 
 
-def content_security_policy(nonce: str) -> str:
+def content_security_policy(nonce: str, *, external_images: bool = False) -> str:
   """The CSP of the app shell: nothing inline except the nonce'd theme style.
 
   Args:
     nonce: The per-response nonce.
+    external_images: Allow `https:` images (README images from other sites, D36).
 
   Returns:
     The Content-Security-Policy header value.
@@ -48,7 +51,7 @@ def content_security_policy(nonce: str) -> str:
       "default-src 'none'",
       "script-src 'self'",
       f"style-src 'self' 'nonce-{nonce}'",
-      "img-src 'self'",
+      "img-src 'self' https:" if external_images else "img-src 'self'",
       "font-src 'self'",
       "connect-src 'self'",
       "manifest-src 'self'",
@@ -109,15 +112,16 @@ def install(app: fastapi.FastAPI, dist_path: pathlib.Path) -> None:
 
   app.mount('/assets', _Assets(directory=dist_path / 'assets', check_dir=False), name='ui-assets')
 
-  def app_shell(path: str) -> fastapi.responses.HTMLResponse:
+  async def app_shell(path: str, request: fastapi.Request) -> fastapi.responses.HTMLResponse:
     # top-level files such as /favicon.ico are not client-side routes (reserved prefixes never get here: _ShellRoute)
     if '/' not in path and '.' in path:
       raise Problem(404, 'Not Found')
     nonce = secrets.token_urlsafe(18)
+    options = await ui_options(app_state.settings_cache(request))
     return fastapi.responses.HTMLResponse(
       template.replace(NONCE_PLACEHOLDER, nonce),
       headers={
-        'Content-Security-Policy': content_security_policy(nonce),
+        'Content-Security-Policy': content_security_policy(nonce, external_images=options.allow_external_images),
         'Cache-Control': 'no-store',  # carries a one-time nonce
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'same-origin',

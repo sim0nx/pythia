@@ -1,0 +1,1 @@
+import{o as e}from"./transitions-BM0iEFxI.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

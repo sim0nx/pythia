@@ -55,7 +55,7 @@ class MemberAdd(Strict):
   service_account_id: uuid.UUID | None = None
 
 
-class MemberOut(pydantic.BaseModel):
+class GroupMemberOut(pydantic.BaseModel):
   """A group member.
 
   Attributes:
@@ -87,18 +87,18 @@ class GroupOut(pydantic.BaseModel):
   id: uuid.UUID
   name: str
   description: str
-  members: list[MemberOut]
+  members: list[GroupMemberOut]
   created_at: dt.datetime
 
 
-async def _member_out(session: DbSession, member: GroupMember) -> MemberOut:
+async def _member_out(session: DbSession, member: GroupMember) -> GroupMemberOut:
   if member.user_id is not None:
     user = await session.get(User, member.user_id)
     label = user.email if user is not None else str(member.user_id)
   else:
     account = await session.get(ServiceAccount, member.service_account_id)
     label = account.name if account is not None else str(member.service_account_id)
-  return MemberOut(id=member.id, user_id=member.user_id, service_account_id=member.service_account_id, label=label, created_at=member.created_at)
+  return GroupMemberOut(id=member.id, user_id=member.user_id, service_account_id=member.service_account_id, label=label, created_at=member.created_at)
 
 
 async def _out(session: DbSession, group: Group) -> GroupOut:
@@ -180,7 +180,7 @@ async def delete_group(group_id: uuid.UUID, session: DbSession, _actor: UserMana
 
 
 @router.post('/{group_id}/members', status_code=201)
-async def add_member(group_id: uuid.UUID, body: MemberAdd, session: DbSession, _actor: UserManager) -> MemberOut:
+async def add_member(group_id: uuid.UUID, body: MemberAdd, session: DbSession, _actor: UserManager) -> GroupMemberOut:
   """Add a user or a service account.
 
   Args:

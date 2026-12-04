@@ -37,6 +37,8 @@ dev = [
   "pydoclint~=0.12",
   "pytest~=9.2",
   "nodeenv~=1.12",
+  # auto-reload for debug_backend.sh
+  "granian[reload]~=2.8",
 ]
 
 [build-system]

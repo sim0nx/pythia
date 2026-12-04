@@ -10,6 +10,7 @@ import pydantic
 from backend.api import state as app_state
 from backend.api.problems import Problem
 from backend.auth import mfa, passwords, sessions, throttle
+from backend.auth.permissions import GlobalPermission
 from backend.auth.principal import AnyPrincipal, Restriction, check_origin
 from backend.db.engine import DbSession
 from backend.db.models import AuthMethod, SessionState, User, UserSession, UserStatus
@@ -59,7 +60,7 @@ class LoginResult(pydantic.BaseModel):
 
   status: LoginStatus
   csrf_token: str
-  mfa_methods: list[str] = []
+  mfa_methods: list[mfa.MfaMethod] = []
   restriction: Restriction | None = None
 
 
@@ -107,12 +108,12 @@ class Me(pydantic.BaseModel):
   id: str
   email: str
   full_name: str
-  permissions: list[str]
+  permissions: list[GlobalPermission]
   csrf_token: str
   restriction: Restriction | None
   auth_method: AuthMethod
   mfa_required: bool
-  mfa_methods: list[str]
+  mfa_methods: list[mfa.MfaMethod]
 
 
 async def _restriction(session: DbSession, user: User) -> Restriction | None:

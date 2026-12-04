@@ -69,9 +69,12 @@ class DatabaseSettings(_Section):
   Attributes:
     url: SQLite: `sqlite:///relative/path` (resolved against the project root) or `sqlite:////absolute/path` (four
       slashes); `sqlite:///<project root>/...` is taken as absolute too. PostgreSQL: `postgresql://user:password@host/db`.
+    settings_check_seconds: How often a worker checks whether settings stored in the database changed (D64), via a
+      stamp file under `storage.path`; 0 = on every request. Ignored on PostgreSQL, which notifies workers at once.
   """
 
   url: str = 'sqlite:///data/pythia.db'
+  settings_check_seconds: int = pydantic.Field(default=1800, ge=0, le=7 * 24 * 3600)
 
   @pydantic.field_validator('url', mode='after')
   @classmethod
@@ -130,6 +133,9 @@ class ServerSettings(_Section):
     allowed_origins: Origins (scheme://host[:port]) the web UI is served from; when set, state-changing browser
       requests from other origins are refused.
     public_url: External base URL (e.g. https://pypi.example.org) used in generated instructions; defaults to the request URL.
+    public_files_url: Where the reverse proxy serves `storage.path` (D18), e.g. `/files-direct` or
+      `https://cdn.example.org/pythia`. When set and the read mode is public, stored files are answered with a 302
+      there (downloads are still counted); upstream files not cached yet are always streamed by the app.
   """
 
   trusted_proxies: StrList = ('127.0.0.1',)
@@ -137,6 +143,19 @@ class ServerSettings(_Section):
   debug: bool = False
   allowed_origins: StrList = ()
   public_url: str | None = None
+  public_files_url: str | None = None
+
+  @pydantic.field_validator('public_files_url', mode='after')
+  @classmethod
+  def _check_public_files_url(cls, value: str | None) -> str | None:
+    if value is None:
+      return None
+    value = value.rstrip('/')
+    if not (value.startswith('https://') or (value.startswith('/') and not value.startswith('//'))):
+      raise ValueError('public_files_url must be an absolute path (/files-direct) or an https:// URL')
+    if any(char in value for char in '?#\\') or any(ord(char) < 0x21 for char in value):
+      raise ValueError('public_files_url must not contain a query, fragment, backslash, space or control character')
+    return value
 
 
 class SessionSettings(_Section):
@@ -320,6 +339,21 @@ class LimitsSettings(_Section):
   max_body_kb: int = pydantic.Field(default=1024, ge=16, le=64 * 1024)
 
 
+class PruneSettings(_Section):
+  """How long history is kept; `pythia prune` deletes older rows.
+
+  Attributes:
+    audit_days: Audit events.
+    downloads_days: Daily download statistics and cache traffic.
+    upstream_pages_days: Stored upstream pages of projects nobody asked for in this many days and that have no
+      cached files (they are fetched again when asked for).
+  """
+
+  audit_days: int = pydantic.Field(default=365, ge=1)
+  downloads_days: int = pydantic.Field(default=400, ge=1)
+  upstream_pages_days: int = pydantic.Field(default=90, ge=1)
+
+
 class UiSettings(_Section):
   """The web UI.
 
@@ -347,6 +381,7 @@ class Settings(pydantic_settings.BaseSettings):
     index: The package index.
     storage: Distribution file storage.
     limits: Request size limits.
+    prune: How long history is kept.
     ui: The web UI.
   """
 
@@ -371,6 +406,7 @@ class Settings(pydantic_settings.BaseSettings):
   index: IndexSettings = IndexSettings()
   storage: StorageSettings = StorageSettings()
   limits: LimitsSettings = LimitsSettings()
+  prune: PruneSettings = PruneSettings()
   ui: UiSettings = UiSettings()
 
   @pydantic.field_validator('database', mode='after')

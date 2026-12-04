@@ -125,6 +125,8 @@ async def set_upstream(body: UpstreamIn, request: fastapi.Request, session: DbSe
   except pydantic.ValidationError as exc:
     raise Problem(422, 'Invalid settings', '; '.join(error['msg'] for error in exc.errors())) from None
   await upstream_config.store_config(session, config)
+  await session.commit()
+  await app_state.settings_cache(request).changed()
   return UpstreamOut.of(config)
 
 
@@ -143,11 +145,14 @@ async def get_policy(session: DbSession, _manager: PolicyManager) -> upstream_co
 
 
 @router.put('/settings/upstream-policy')
-async def set_policy(body: upstream_config.UpstreamPolicy, session: DbSession, _manager: PolicyManager) -> upstream_config.UpstreamPolicy:
+async def set_policy(
+  body: upstream_config.UpstreamPolicy, request: fastapi.Request, session: DbSession, _manager: PolicyManager
+) -> upstream_config.UpstreamPolicy:
   """Change the upstream policies (patterns are stored normalized).
 
   Args:
     body: The new policies.
+    request: The current request.
     session: The database session.
     _manager: A policy manager.
 
@@ -155,6 +160,8 @@ async def set_policy(body: upstream_config.UpstreamPolicy, session: DbSession, _
     The policies.
   """
   await upstream_config.store_policy(session, body)
+  await session.commit()
+  await app_state.settings_cache(request).changed()
   return body
 
 

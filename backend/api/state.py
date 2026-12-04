@@ -8,6 +8,8 @@ if TYPE_CHECKING:
   from backend.auth.oidc import OidcClient
   from backend.db.engine import Database
   from backend.security.secretbox import SecretBox
+  from backend.services.downloads import DownloadCounter
+  from backend.services.settings_cache import SettingsCache
   from backend.settings import Settings
   from backend.storage.filesystem import FileSystemStorage
   from backend.upstream.client import UpstreamClient
@@ -95,3 +97,27 @@ def storage(request: 'fastapi.Request') -> 'FileSystemStorage':
     The storage.
   """
   return cast('FileSystemStorage', request.app.state.storage)
+
+
+def downloads(request: 'fastapi.Request') -> 'DownloadCounter':
+  """The download statistics buffer.
+
+  Args:
+    request: The current request.
+
+  Returns:
+    The counter.
+  """
+  return cast('DownloadCounter', request.app.state.downloads)
+
+
+def settings_cache(request: 'fastapi.Request') -> 'SettingsCache':
+  """Settings stored in the database, cached per worker (D64).
+
+  Args:
+    request: The current request.
+
+  Returns:
+    The cache.
+  """
+  return cast('SettingsCache', request.app.state.settings_cache)

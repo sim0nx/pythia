@@ -40,10 +40,18 @@ dev = [
   # auto-reload for debug_backend.sh
   "granian[reload]~=2.8",
 ]
+# operator documentation (docs/, zensical.toml): uv run --group docs zensical serve
+docs = [
+  "zensical~=0.1.5",
+]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true
 
 [tool.uv.build-backend]
 module-name = "backend"

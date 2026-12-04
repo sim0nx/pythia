@@ -1,0 +1,39 @@
+# Evict cached upstream files according to the eviction rules (D16).
+# Started by pythia-cache-evict.timer; install both next to pythia.service:
+#   cp deploy/systemd/pythia-cache-evict.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now pythia-cache-evict.timer
+# Run it once by hand: systemctl start pythia-cache-evict.service; output: journalctl -u pythia-cache-evict.service
+# Preview first: sudo -u pythia /opt/pythia/.venv/bin/pythia cache evict --dry-run   (from /opt/pythia)
+# With a tight size cap run it more often, e.g. OnCalendar=hourly in the timer.
+
+[Unit]
+Description=pythia: evict cached upstream files according to the eviction rules
+After=pythia.service
+
+[Service]
+Type=oneshot
+User=pythia
+Group=pythia
+# same settings, file modes and sandbox as pythia.service
+UMask=0027
+WorkingDirectory=/opt/pythia
+# EnvironmentFile=/etc/pythia/env
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pythia/.venv/bin/pythia cache evict
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+NoNewPrivileges=true
+PrivateUsers=true

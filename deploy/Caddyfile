@@ -1,0 +1,43 @@
+# Caddy in front of pythia (automatic TLS, Unix socket upstream).
+# The caddy user must be in the group pythia to use the socket (mode 0660):  usermod -aG pythia caddy
+# Set server.public_url (and webauthn.rp_id / webauthn.origins) to https://pypi.example.org.
+# Container instead of the host service: `reverse_proxy 127.0.0.1:8000`, and the files root below points at the host
+# folder mounted as /app/data.
+
+pypi.example.org {
+  # HSTS is the proxy's job; the app sends all other security headers itself
+  header Strict-Transport-Security "max-age=63072000; includeSubDomains"
+
+  # keep in line with limits.max_upload_mb (the app enforces it too, while streaming)
+  request_body {
+    max_size 512MB
+  }
+
+  # Optional (D18): with server.public_files_url = /files-direct and read mode public, stored files are answered with
+  # a 302 to here and Caddy serves them. Only the two file trees, never data/ itself (it may hold the SQLite
+  # database); data/, data/local/ and data/cache/ must be readable by the caddy user's group (it is in pythia; the
+  # service runs with UMask=0027, files are 0644). Hidden files (the .tmp folder of partial writes) are never served.
+  # Uncomment only together with server.public_files_url and read mode public: it serves files without any check
+  # handle_path /files-direct/* {
+  #   @allowed path_regexp ^/(local|cache)/[^.][^/]*/[^.][^/]*/[^./][^/]*$
+  #   handle @allowed {
+  #     root * /opt/pythia/data
+  #     file_server
+  #   }
+  #   handle {
+  #     respond 404
+  #   }
+  # }
+
+  handle {
+    # Caddy replaces client-sent X-Forwarded-For/-Proto (no trusted_proxies configured), so the app sees the real client;
+    # responses are streamed (flush_interval -1): upstream files not cached yet arrive while the app fetches them
+    reverse_proxy unix//run/pythia/socket {
+      flush_interval -1
+      transport http {
+        read_timeout 300s
+        write_timeout 300s
+      }
+    }
+  }
+}

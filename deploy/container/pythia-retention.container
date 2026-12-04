@@ -1,0 +1,22 @@
+# One-shot job container (D66): delete local releases according to the retention rules. Same image, settings and data as pythia.container; started by
+# pythia-retention.timer (deploy/systemd/, copied to ~/.config/systemd/user/). See pythia.container for the setup.
+# Run it once by hand: systemctl --user start pythia-retention; output: journalctl --user -u pythia-retention
+# Preview first: podman exec pythia pythia retention --dry-run
+
+[Unit]
+Description=pythia: delete local releases according to the retention rules (container)
+After=pythia.service
+
+[Container]
+Image=localhost/pythia:latest
+Exec=pythia retention
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/pythia/data:/app/data:z
+# Volume=%h/pythia/config.yaml:/app/config.yaml:ro,z
+EnvironmentFile=%h/pythia/pythia.env
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Type=oneshot

@@ -1,0 +1,38 @@
+# Refresh the OSV advisories (malicious-package hiding, vulnerability markers) (D16).
+# Started by pythia-osv-refresh.timer; install both next to pythia.service:
+#   cp deploy/systemd/pythia-osv-refresh.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now pythia-osv-refresh.timer
+# Run it once by hand: systemctl start pythia-osv-refresh.service; output: journalctl -u pythia-osv-refresh.service
+# Downloads the PyPI export of osv.dev (needs outbound HTTPS, or HTTPS_PROXY).
+
+[Unit]
+Description=pythia: refresh the OSV advisories (malicious-package hiding, vulnerability markers)
+After=pythia.service
+
+[Service]
+Type=oneshot
+User=pythia
+Group=pythia
+# same settings, file modes and sandbox as pythia.service
+UMask=0027
+WorkingDirectory=/opt/pythia
+# EnvironmentFile=/etc/pythia/env
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pythia/.venv/bin/pythia osv refresh
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+NoNewPrivileges=true
+PrivateUsers=true

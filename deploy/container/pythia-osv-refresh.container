@@ -1,0 +1,22 @@
+# One-shot job container (D66): refresh the OSV advisories. Same image, settings and data as pythia.container; started by
+# pythia-osv-refresh.timer (deploy/systemd/, copied to ~/.config/systemd/user/). See pythia.container for the setup.
+# Run it once by hand: systemctl --user start pythia-osv-refresh; output: journalctl --user -u pythia-osv-refresh
+# Downloads the PyPI export of osv.dev (needs outbound HTTPS, or HTTPS_PROXY in pythia.env).
+
+[Unit]
+Description=pythia: refresh the OSV advisories (container)
+After=pythia.service
+
+[Container]
+Image=localhost/pythia:latest
+Exec=pythia osv refresh
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/pythia/data:/app/data:z
+# Volume=%h/pythia/config.yaml:/app/config.yaml:ro,z
+EnvironmentFile=%h/pythia/pythia.env
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Type=oneshot

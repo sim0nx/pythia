@@ -1,0 +1,49 @@
+# Rootless podman quadlet for pythia (D18, D65). Setup, as the service user (e.g. `pythia`):
+#
+#   sudo useradd --create-home pythia && sudo loginctl enable-linger pythia     # user services run without a login
+#   sudo apt install podman passt                                               # passt: rootless container networking
+#   podman build -t pythia /path/to/checkout                                    # builds localhost/pythia
+#   mkdir -p ~/pythia/data ~/.config/containers/systemd ~/.config/systemd/user
+#   install -m 600 /path/to/checkout/deploy/container/pythia.env_sample ~/pythia/pythia.env
+#   podman run --rm localhost/pythia pythia master-key generate
+#     -> put the key into ~/pythia/pythia.env (PYTHIA_SECURITY__MASTER_KEY=...); back it up
+#   cp /path/to/checkout/deploy/container/pythia*.container ~/.config/containers/systemd/
+#   cp /path/to/checkout/deploy/systemd/pythia-*.timer ~/.config/systemd/user/     # the jobs (D66)
+#   systemctl --user daemon-reload && systemctl --user start pythia
+#   systemctl --user enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-osv-refresh.timer
+#   podman exec -it pythia pythia create-admin --email admin@example.org --full-name "Admin"
+#
+# Logs (including the migration steps of every start): journalctl --user -u pythia
+
+[Unit]
+Description=pythia Python package index (container)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/pythia:latest
+ContainerName=pythia
+# the service user owns ~/pythia/data on the host; inside the container it is pythia (uid/gid 10001)
+UserNS=keep-id:uid=10001,gid=10001
+# :z (shared label), not :Z: the job containers use the same folder while this one runs
+Volume=%h/pythia/data:/app/data:z
+# optional: settings from a file as well (environment variables override it)
+# Volume=%h/pythia/config.yaml:/app/config.yaml:ro,z
+EnvironmentFile=%h/pythia/pythia.env
+# only reachable from the host; the host's reverse proxy forwards to it (see deploy/nginx.conf, Caddyfile, apache.conf)
+PublishPort=127.0.0.1:8000:8000
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# podman's default (OCI) image format drops the Dockerfile HEALTHCHECK, so it is declared here; no proxy for it
+HealthCmd=python3 -c "import urllib.request as r; r.build_opener(r.ProxyHandler({})).open('http://127.0.0.1:8000/healthz', timeout=4)"
+HealthInterval=30s
+HealthStartPeriod=30s
+
+[Service]
+Restart=always
+# the first start may migrate a large database
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

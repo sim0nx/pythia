@@ -20,3 +20,6 @@ data/
 # Frontend (dist/ is committed, D17)
 frontend/node_venv
 frontend/node_modules
+
+# Documentation site (zensical build)
+site/

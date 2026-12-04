@@ -1,0 +1,38 @@
+# Delete local releases according to the retention rules (D16).
+# Started by pythia-retention.timer; install both next to pythia.service:
+#   cp deploy/systemd/pythia-retention.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now pythia-retention.timer
+# Run it once by hand: systemctl start pythia-retention.service; output: journalctl -u pythia-retention.service
+# Preview first: sudo -u pythia /opt/pythia/.venv/bin/pythia retention --dry-run   (from /opt/pythia)
+
+[Unit]
+Description=pythia: delete local releases according to the retention rules
+After=pythia.service
+
+[Service]
+Type=oneshot
+User=pythia
+Group=pythia
+# same settings, file modes and sandbox as pythia.service
+UMask=0027
+WorkingDirectory=/opt/pythia
+# EnvironmentFile=/etc/pythia/env
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pythia/.venv/bin/pythia retention
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+NoNewPrivileges=true
+PrivateUsers=true

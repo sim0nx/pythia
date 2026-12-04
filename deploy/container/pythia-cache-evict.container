@@ -1,0 +1,22 @@
+# One-shot job container (D66): evict cached upstream files according to the eviction rules. Same image, settings and data as pythia.container; started by
+# pythia-cache-evict.timer (deploy/systemd/, copied to ~/.config/systemd/user/). See pythia.container for the setup.
+# Run it once by hand: systemctl --user start pythia-cache-evict; output: journalctl --user -u pythia-cache-evict
+# Preview first: podman exec pythia pythia cache evict --dry-run
+
+[Unit]
+Description=pythia: evict cached upstream files according to the eviction rules (container)
+After=pythia.service
+
+[Container]
+Image=localhost/pythia:latest
+Exec=pythia cache evict
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/pythia/data:/app/data:z
+# Volume=%h/pythia/config.yaml:/app/config.yaml:ro,z
+EnvironmentFile=%h/pythia/pythia.env
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Type=oneshot

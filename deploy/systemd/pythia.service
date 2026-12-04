@@ -1,0 +1,81 @@
+# pythia on the host (D18): granian on a Unix socket behind a reverse proxy (deploy/nginx.conf, Caddyfile, apache.conf).
+# Install (as root; see docs/ for the whole procedure):
+#   useradd --system --home-dir /opt/pythia --shell /usr/sbin/nologin pythia
+#   git clone <repository> /opt/pythia && cd /opt/pythia && uv sync --frozen --no-dev
+#   install -d -o pythia -g pythia -m 0750 /opt/pythia/data
+#   install -o root -g pythia -m 0640 config.yaml_sample /opt/pythia/config.yaml   # then edit it (master key etc.)
+#   cp deploy/systemd/pythia.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now pythia
+# The proxy user must be in the group pythia to use the socket (mode 0660):  usermod -aG pythia www-data
+
+[Unit]
+Description=pythia Python package index
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pythia
+Group=pythia
+# stored files are created 0644 in folders 0750, so a reverse proxy in the group pythia can serve them (D18);
+# the SQLite database is created 0600
+UMask=0027
+
+WorkingDirectory=/opt/pythia
+# settings come from /opt/pythia/config.yaml and/or the environment (PYTHIA_<SECTION>__<KEY>)
+# EnvironmentFile=/etc/pythia/env
+# outbound proxy for the upstream index and OSV downloads, if needed
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+
+RuntimeDirectory=pythia
+# the socket (mode 0660) belongs to the group pythia
+RuntimeDirectoryMode=0750
+
+# serve.sh migrates the database (alembic upgrade head), then starts granian; a failed migration stops the start
+ExecStart=/opt/pythia/scripts/serve.sh \
+          --uds /run/pythia/socket \
+          --uds-permissions 0660 \
+          --workers 4
+ExecReload=/bin/kill -HUP ${MAINPID}
+# the first start may migrate a large database
+TimeoutStartSec=300
+
+
+######################
+## Security Sandbox ##
+######################
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectHome=tmpfs
+ProtectKernelLogs=true
+ProtectProc=invisible
+# network: the upstream index, OSV and (if used) PostgreSQL
+PrivateNetwork=false
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete
+RestrictSUIDSGID=true
+RemoveIPC=true
+NoNewPrivileges=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+PrivateUsers=true
+# Python needs writable and executable memory
+MemoryDenyWriteExecute=false
+######################
+
+
+[Install]
+WantedBy=multi-user.target

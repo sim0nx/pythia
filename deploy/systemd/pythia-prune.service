@@ -1,0 +1,37 @@
+# Delete old audit events, statistics, upstream pages and expired sessions (D16).
+# Started by pythia-prune.timer; install both next to pythia.service:
+#   cp deploy/systemd/pythia-prune.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now pythia-prune.timer
+# Run it once by hand: systemctl start pythia-prune.service; output: journalctl -u pythia-prune.service
+
+[Unit]
+Description=pythia: delete old audit events, statistics, upstream pages and expired sessions
+After=pythia.service
+
+[Service]
+Type=oneshot
+User=pythia
+Group=pythia
+# same settings, file modes and sandbox as pythia.service
+UMask=0027
+WorkingDirectory=/opt/pythia
+# EnvironmentFile=/etc/pythia/env
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pythia/.venv/bin/pythia prune
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+NoNewPrivileges=true
+PrivateUsers=true

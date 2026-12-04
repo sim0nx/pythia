@@ -1,0 +1,21 @@
+# One-shot job container (D66): delete old audit events, statistics, upstream pages and expired sessions. Same image, settings and data as pythia.container; started by
+# pythia-prune.timer (deploy/systemd/, copied to ~/.config/systemd/user/). See pythia.container for the setup.
+# Run it once by hand: systemctl --user start pythia-prune; output: journalctl --user -u pythia-prune
+
+[Unit]
+Description=pythia: delete old audit events, statistics, upstream pages and expired sessions (container)
+After=pythia.service
+
+[Container]
+Image=localhost/pythia:latest
+Exec=pythia prune
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/pythia/data:/app/data:z
+# Volume=%h/pythia/config.yaml:/app/config.yaml:ro,z
+EnvironmentFile=%h/pythia/pythia.env
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Type=oneshot

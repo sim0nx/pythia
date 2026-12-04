@@ -1,0 +1,13 @@
+# Starts pythia-cache-evict.service daily. Works as a system unit (/etc/systemd/system, host install) and as a user unit
+# (~/.config/systemd/user, rootless podman quadlet: it then starts the one-shot container pythia-cache-evict.container).
+
+[Unit]
+Description=pythia: evict cached upstream files according to the eviction rules, daily
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

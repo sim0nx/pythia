@@ -1,0 +1,62 @@
+# Operator documentation (D68), built with zensical:
+#   uv run --group docs zensical serve -a localhost:8001   # live preview (pythia itself uses port 8000)
+#   uv run --group docs zensical build                     # static site in site/ (gitignored)
+
+[project]
+site_name = "pythia"
+site_description = "Private Python package index with upstream pass-through, caching and a management web UI"
+docs_dir = "docs"
+site_dir = "site"
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Installation" = [
+    { "Container" = "install/container.md" },
+    { "Host (systemd)" = "install/host.md" },
+    { "Reverse proxy" = "install/reverse-proxy.md" },
+  ] },
+  { "Configuration" = "configuration.md" },
+  { "Using the index" = "clients.md" },
+  { "Users and access" = "access.md" },
+  { "Upstream and cache" = "upstream.md" },
+  { "Operations" = "operations.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

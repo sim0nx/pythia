@@ -1,0 +1,59 @@
+# docker compose sample for pythia (D18, D65, D66). Copy next to the Dockerfile as compose.yaml, then:
+#
+#   mkdir -p data && sudo chown 10001:10001 data                 # the user pythia (uid/gid 10001) in the container owns it
+#   install -m 600 deploy/container/pythia.env_sample .env       # edit it; the master key comes next
+#   docker compose build
+#   docker compose run --rm app pythia master-key generate      # once; put it into .env, back it up
+#   docker compose up -d
+#   docker compose exec app pythia create-admin --email admin@example.org --full-name "Admin"
+#
+# The database (data/pythia.db, unless PostgreSQL is used) and the stored files (data/local, data/cache) live in the
+# host folder ./data. Put a TLS reverse proxy in front (see deploy/nginx.conf, Caddyfile, apache.conf).
+#
+# Jobs (D66) are one-shot containers of the same service, started by the host. With cron (crontab -e of a user that
+# may run docker; adjust the folder):
+#
+#   0 3 * * *     cd /srv/pythia && docker compose run --rm -T app pythia prune
+#   30 3 * * *    cd /srv/pythia && docker compose run --rm -T app pythia retention
+#   0 4 * * *     cd /srv/pythia && docker compose run --rm -T app pythia cache evict
+#   15 */4 * * *  cd /srv/pythia && docker compose run --rm -T app pythia osv refresh
+#
+# or with systemd timers: deploy/systemd/pythia-*.timer, with each service's ExecStart replaced by
+#   ExecStart=/usr/bin/docker compose --project-directory /srv/pythia run --rm -T app pythia prune
+# (and User=/sandbox lines removed). `pythia retention --dry-run` / `pythia cache evict --dry-run` preview a run.
+
+services:
+  app:
+    build: .
+    image: pythia:latest
+    restart: unless-stopped
+    # only reachable from the host; the reverse proxy on the host forwards to it
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data
+      # optional: settings from a file as well (environment variables override it)
+      # - ./config.yaml:/app/config.yaml:ro
+    env_file:
+      - .env          # PYTHIA_SECURITY__MASTER_KEY=... (required: pythia refuses to start without it)
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # with PostgreSQL in this file (below): PYTHIA_DATABASE__URL=postgresql://pythia:<password>@db/pythia in .env
+    # depends_on:
+    #   - db
+
+  # optional: PostgreSQL next to pythia (set POSTGRES_PASSWORD in .env as well)
+  # db:
+  #   image: docker.io/library/postgres:17
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: pythia
+  #     POSTGRES_DB: pythia
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  #   volumes:
+  #     - ./postgres:/var/lib/postgresql/data

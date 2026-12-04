@@ -1,0 +1,114 @@
+# Using the index
+
+The examples use `https://pypi.example.org`; the home page of the web UI shows the same commands with the real URL.
+
+| | URL |
+|---|---|
+| Index (Simple API) | `https://pypi.example.org/simple/` |
+| Upload | `https://pypi.example.org/legacy/` |
+
+`/simple/` lists only local projects; every other name is passed through to the upstream index, so pythia can be
+the only index your tools know.
+
+## Installing
+
+=== "pip"
+
+    ```bash
+    pip install --index-url https://pypi.example.org/simple/ <project>
+    ```
+
+    Or for every command, in `pip.conf` / `pip.ini`:
+
+    ```ini
+    [global]
+    index-url = https://pypi.example.org/simple/
+    ```
+
+=== "uv"
+
+    In `pyproject.toml`:
+
+    ```toml
+    [[tool.uv.index]]
+    name = "pythia"
+    url = "https://pypi.example.org/simple/"
+    default = true
+    ```
+
+    Or for one command: `uv pip install --index-url https://pypi.example.org/simple/ <project>`.
+
+## Authenticated read mode
+
+With `index.read_mode: authenticated`, installers need an API key, sent with HTTP Basic: the key is the password,
+the username is ignored (use `__token__`). Account passwords are never accepted by the index.
+
+=== "pip"
+
+    ```bash
+    pip install --index-url "https://__token__:$PYTHIA_TOKEN@pypi.example.org/simple/" <project>
+    ```
+
+    Or keep the credentials out of the URL with a `~/.netrc` (mode 0600):
+
+    ```text
+    machine pypi.example.org login __token__ password <api key>
+    ```
+
+=== "uv"
+
+    With the `pythia` index above, uv reads the credentials from the environment:
+
+    ```bash
+    export UV_INDEX_PYTHIA_USERNAME=__token__
+    export UV_INDEX_PYTHIA_PASSWORD=<api key>
+    ```
+
+Create a key in the web UI (Profile, API keys); every valid key may read. For machines that only install, use a key
+of a [service account](access.md#service-accounts-and-api-keys) without project roles.
+
+## Publishing
+
+Uploads need an API key whose owner may upload to the project: owners and maintainers of an existing project, or,
+for a new project, holders of the `publisher` role (see [users and access](access.md)). The uploader of a new
+project becomes its owner.
+
+=== "uv"
+
+    ```bash
+    uv publish --publish-url https://pypi.example.org/legacy/ --token "$PYTHIA_TOKEN"
+    ```
+
+=== "twine"
+
+    ```bash
+    twine upload --repository-url https://pypi.example.org/legacy/ -u __token__ -p "$PYTHIA_TOKEN" dist/*
+    ```
+
+    Or in `~/.pypirc`:
+
+    ```ini
+    [distutils]
+    index-servers = pythia
+
+    [pythia]
+    repository = https://pypi.example.org/legacy/
+    username = __token__
+    password = <api key>
+    ```
+
+Uploads are checked as strictly as on pypi.org:
+
+- wheels and `.tar.gz` sdists only; the filename must match the project name and version of the upload;
+- the SHA-256 digest (and MD5 / BLAKE2 when sent) must match; the core metadata must be valid;
+- local versions (`1.0+local`) are refused; one sdist per release;
+- an existing filename is refused, also with identical content (`twine upload --skip-existing` and
+  `uv publish` skip such files); the name of a deleted file may be used again;
+- a new project whose name exists upstream needs the `project.claim` permission (admins), so nobody can shadow an
+  upstream project by accident;
+- archived and quarantined projects take no uploads.
+
+## API
+
+Scripts can use the REST API under `/api/v1/` with an API key as Bearer token
+(`Authorization: Bearer <api key>`). With `server.debug` on, the OpenAPI documentation is at `/api/docs`.

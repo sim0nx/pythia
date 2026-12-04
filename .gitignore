@@ -1,0 +1,22 @@
+*.swp
+*.pyc
+.env
+config.yaml
+.python-version
+
+.idea
+__pycache__
+venv
+.venv
+.cache
+.config
+.mypy_cache
+.ruff_cache
+.vscode
+
+# Runtime data: storage roots (local uploads, upstream cache) and SQLite database
+data/
+
+# Frontend (dist/ is committed, D17)
+frontend/node_venv
+frontend/node_modules

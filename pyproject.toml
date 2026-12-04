@@ -1,0 +1,129 @@
+[project]
+name = "pythia"
+version = "0.1.0"
+description = "Private Python package index with upstream pass-through, caching and a management web UI"
+readme = "README.md"
+requires-python = ">= 3.13"
+dependencies = [
+  "fastapi~=0.165",
+  "sqlalchemy~=2.1",
+  "alembic~=1.20",
+  "python-multipart~=0.0",
+  "pydantic~=2.14",
+  "pydantic-settings~=2.16",
+  "httpx2~=2.17",
+  "granian[uvloop]~=2.8",
+  "psycopg~=3.3",
+  "authlib~=1.9",
+  "joserfc~=1.8",
+  "argon2-cffi~=25.1",
+  "cryptography~=51.0",
+  "packaging~=26.4",
+]
+
+[project.scripts]
+pythia = "backend.cli:main"
+
+[dependency-groups]
+dev = [
+  "prek~=0.6",
+  "ruff~=0.17",
+  "ty~=1.1",
+  "pydoclint~=0.12",
+  "pytest~=9.2",
+  "nodeenv~=1.12",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "backend"
+module-root = ""
+
+[tool.uv]
+python-downloads = "never"
+system-certs = true
+
+[tool.ty.rules]
+all = "error"
+
+[tool.ty.src]
+include = [
+  "backend/**/*.py",
+  "tests/**/*.py",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+
+[tool.ruff]
+line-length = 160
+indent-width = 2
+target-version = "py313"
+include = [
+  "pyproject.toml",
+  "backend/**/*.py",
+  "tests/**/*.py",
+  "alembic/**/*.py",
+]
+
+[tool.ruff.lint]
+select = ["ALL"]
+unfixable = ['ERA001']
+extend-select = ['Q', 'RUF100', 'C90']
+flake8-quotes = { inline-quotes = 'single', multiline-quotes = 'single' }
+ignore = [
+  "C901", # too complex
+  "CPY001", # missing copyright notice
+  "E501", # line too long
+  "B008", # do not perform function call in argument defaults
+  "D1", # missing docstrings
+  "ANN401", # any-type
+  "ANN002", # missing-type-args
+  "ANN003", # missing-type-kwargs
+  "PLR0913", # Too many arguments to function call
+  "PLR0915", # Too many statements
+  "PLR2004", # Magic value used in comparison
+  "PLW0603", # Using the global statement
+  "PLR0912", # Too many branches
+  "COM812", # missing-trailing-comma
+  "ISC001", # single-line-implicit-string-concatenation
+  "Q001", # bad-quotes-multiline-string
+  "RET504", # Unnecessary assignment to before `return` statement
+  "E111", # Indentation is not a multiple of 4
+  "E114", # Indentation is not a multiple of 4 (comment)
+  "E712", # Avoid equality comparisons to `True`
+]
+per-file-ignores = { "tests/**" = [
+    "S101", # Use of `assert` detected
+    "SLF001", # Private member accessed
+    "ANN", # Missing type annotation
+    "ERA001", # Found commented-out code
+    "D", # Missing docstring
+    "INP001" # File is part of an implicit namespace
+  ], "alembic/versions/**" = [
+    "INP001", # File is part of an implicit namespace
+    "D415", # First line should end with punctuation (Alembic's generated docstrings)
+  ] }
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.pydoclint]
+style = "google"
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+skip-checking-short-docstrings = false
+allow-init-docstring = false
+check-class-attributes = true
+# Raises sections document exceptions that callers see, including ones raised by helpers, which pydoclint
+# would flag (DOC502); they are written by hand instead.
+skip-checking-raises = true

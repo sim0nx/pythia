@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, type-check, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Cache Node
+        id: node-cache
+        uses: actions/cache@v6
+        with:
+          path: frontend/node_venv
+          key: node-${{ runner.os }}-${{ hashFiles('frontend/.node-version') }}
+
+      - name: Install Node
+        if: steps.node-cache.outputs.cache-hit != 'true'
+        run: frontend/scripts/setup-node.sh
+
+      - name: Install frontend dependencies
+        run: frontend/scripts/npm.sh ci
+
+      # Same hooks as locally (.pre-commit-config.yaml): ruff, pydoclint, ty, pytest, uv.lock, vue-tsc, eslint,
+      # prettier, API types, vitest, and the committed frontend/dist rebuild check.
+      - name: Run all checks
+        run: uv run prek run --all-files --show-diff-on-failure

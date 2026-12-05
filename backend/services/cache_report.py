@@ -148,22 +148,6 @@ class CachedFile(pydantic.BaseModel):
   requests: int
 
 
-class Advisory(pydantic.BaseModel):
-  """An OSV advisory affecting a version.
-
-  Attributes:
-    id: OSV id.
-    summary: Summary.
-    aliases: Other ids (CVE, ...).
-    malicious: A `MAL-*` advisory.
-  """
-
-  id: str
-  summary: str | None
-  aliases: list[str]
-  malicious: bool
-
-
 class CachedVersion(pydantic.BaseModel):
   """A version in use.
 
@@ -191,7 +175,7 @@ class CachedVersion(pydantic.BaseModel):
   requests: int
   size: int
   yanked: bool
-  advisories: list[Advisory]
+  advisories: list[osv.Advisory]
   first_cached_at: dt.datetime | None
   last_download_at: dt.datetime | None
 
@@ -291,7 +275,7 @@ async def report(session: AsyncSession, project: UpstreamProject) -> ProjectRepo
         requests=sum(counts.get(row.filename, 0) for row in files),
         size=sum(row.cached_size or 0 for row in files),
         yanked=any(row.yanked for row in files),
-        advisories=[Advisory(id=item.id, summary=item.summary, aliases=item.aliases, malicious=item.malicious) for item in advisories if item.affects(version)],
+        advisories=[osv.Advisory.of(item) for item in advisories if item.affects(version)],
         first_cached_at=min((row.cached_at for row in files if row.cached_at is not None), default=None),
         last_download_at=max((row.last_download_at for row in files if row.last_download_at is not None), default=None),
       )

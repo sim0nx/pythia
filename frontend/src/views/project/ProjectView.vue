@@ -142,7 +142,7 @@ function onDeleted(): void {
           <v-tab value="description">{{ t('project.tabs.description') }}</v-tab>
           <v-tab value="history">{{ t('project.tabs.history') }}</v-tab>
           <v-tab value="files">{{ t('project.tabs.files') }}</v-tab>
-          <v-tab v-if="shownVersion" value="dependencies">{{ t('project.tabs.dependencies') }}</v-tab>
+          <v-tab v-if="auth.loggedIn && shownVersion" value="dependencies">{{ t('project.tabs.dependencies') }}</v-tab>
           <v-tab v-if="auth.loggedIn" value="stats">{{ t('project.tabs.stats') }}</v-tab>
           <v-tab v-if="canManage" value="manage">{{ t('project.tabs.manage') }}</v-tab>
         </v-tabs>
@@ -179,7 +179,7 @@ function onDeleted(): void {
             <project-files :files="release?.files ?? []" />
           </v-window-item>
 
-          <v-window-item v-if="shownVersion" value="dependencies">
+          <v-window-item v-if="auth.loggedIn && shownVersion" value="dependencies">
             <project-dependencies :project="project.normalized_name" :version="shownVersion" />
           </v-window-item>
 

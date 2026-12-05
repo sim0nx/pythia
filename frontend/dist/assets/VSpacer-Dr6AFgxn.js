@@ -1,1 +1,0 @@
-import{o as e}from"./transitions-CGp5GdXu.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

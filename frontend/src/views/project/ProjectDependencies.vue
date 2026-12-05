@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiAlertCircle, mdiAlertOctagon, mdiShieldAlert, mdiSourceBranch } from '@mdi/js'
+import { mdiAlertCircle, mdiShieldAlert, mdiSourceBranch } from '@mdi/js'
 import type { EChartsOption, GraphSeriesOption } from 'echarts'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -7,6 +7,7 @@ import { useTheme } from 'vuetify'
 
 import { api, errorMessage } from '@/api/client'
 import type { DependencyNode, DependencyReport } from '@/api/types'
+import AdvisoryChips from '@/components/AdvisoryChips.vue'
 import EChart from '@/components/EChart.vue'
 import StatTile from '@/components/StatTile.vue'
 
@@ -164,10 +165,6 @@ const headers = computed(() => [
   { title: t('project.dependencies.columns.depth'), key: 'depth', align: 'end' as const },
   { title: t('project.dependencies.columns.advisories'), key: 'advisories', sortable: false },
 ])
-
-function advisoryUrl(id: string): string {
-  return `https://osv.dev/vulnerability/${encodeURIComponent(id)}`
-}
 </script>
 
 <template>
@@ -281,19 +278,7 @@ function advisoryUrl(id: string): string {
           </div>
         </template>
         <template #[`item.advisories`]="{ item }">
-          <v-chip
-            v-for="advisory in item.advisories"
-            :key="advisory.id"
-            size="x-small"
-            :color="advisory.malicious ? 'error' : 'warning'"
-            :prepend-icon="advisory.malicious ? mdiAlertOctagon : mdiShieldAlert"
-            :href="advisoryUrl(advisory.id)"
-            target="_blank"
-            rel="noopener noreferrer"
-            :title="advisory.summary ?? advisory.id"
-            class="mr-1"
-            >{{ advisory.id }}</v-chip
-          >
+          <advisory-chips :advisories="item.advisories" />
         </template>
       </v-data-table>
 

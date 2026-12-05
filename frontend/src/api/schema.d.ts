@@ -1325,13 +1325,14 @@ export interface paths {
      * Get Dependencies
      * @description The dependency tree of a release for a target environment (D82-D85).
      *
-     *     Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would.
+     *     Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would; one
+     *     request may cause hundreds of upstream requests, so only signed-in callers may ask (owner, 2026-12-05).
      *
      *     Args:
      *       project: The name.
      *       request: The current request.
      *       session: The database session.
-     *       _viewer: Read access check.
+     *       _principal: A signed-in user or API key.
      *       version: The release (default: the newest one not yanked).
      *       python: Target Python version (default: the newest the release supports).
      *       platform: Target operating system.
@@ -2690,7 +2691,7 @@ export interface components {
   schemas: {
     /**
      * Advisory
-     * @description An OSV advisory affecting a version.
+     * @description An OSV advisory as the API shows it.
      *
      *     Attributes:
      *       id: OSV id.
@@ -2699,26 +2700,6 @@ export interface components {
      *       malicious: A `MAL-*` advisory.
      */
     Advisory: {
-      /** Aliases */
-      aliases: string[]
-      /** Id */
-      id: string
-      /** Malicious */
-      malicious: boolean
-      /** Summary */
-      summary: string | null
-    }
-    /**
-     * AdvisoryOut
-     * @description An OSV advisory.
-     *
-     *     Attributes:
-     *       id: OSV id.
-     *       summary: Summary.
-     *       aliases: Other ids.
-     *       malicious: A `MAL-*` advisory.
-     */
-    AdvisoryOut: {
       /** Aliases */
       aliases: string[]
       /** Id */
@@ -4946,7 +4927,7 @@ export interface components {
      */
     UpstreamProjectOut: {
       /** Advisories */
-      advisories: components['schemas']['AdvisoryOut'][]
+      advisories: components['schemas']['Advisory'][]
       /** Blocked */
       blocked: string | null
       /**

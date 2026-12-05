@@ -33,7 +33,6 @@ from backend.db.engine import Database
 from backend.db.models import Project, Release, UpstreamFile, UpstreamProject
 from backend.index import names
 from backend.services import cache_analysis
-from backend.services.cache_report import Advisory
 from backend.storage.filesystem import FileSystemStorage
 from backend.upstream import cache as upstream_cache
 from backend.upstream import licenses, osv
@@ -191,7 +190,7 @@ class DependencyNode(pydantic.BaseModel):
   yanked: bool
   latest_version: str | None
   outdated: bool
-  advisories: list[Advisory]
+  advisories: list[osv.Advisory]
 
 
 class DependencyEdge(pydantic.BaseModel):
@@ -636,11 +635,7 @@ async def _report(
         yanked=item.yanked if item is not None else False,
         latest_version=latest,
         outdated=outdated,
-        advisories=[
-          Advisory(id=advisory.id, summary=advisory.summary, aliases=advisory.aliases, malicious=advisory.malicious)
-          for advisory in advisories.get(name, [])
-          if version is not None and advisory.affects(version)
-        ]
+        advisories=[osv.Advisory.of(advisory) for advisory in advisories.get(name, []) if version is not None and advisory.affects(version)]
         if source not in {'root', 'local'}
         else [],
       )

@@ -431,7 +431,7 @@ async def get_dependencies(
   *,
   request: fastapi.Request,
   session: DbSession,
-  _viewer: IndexViewer,
+  _principal: CurrentPrincipal,
   version: str | None = None,
   python: str | None = None,
   platform: dependencies.Platform = 'linux',
@@ -439,13 +439,14 @@ async def get_dependencies(
 ) -> dependencies.DependencyReport:
   """The dependency tree of a release for a target environment (D82-D85).
 
-  Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would.
+  Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would; one
+  request may cause hundreds of upstream requests, so only signed-in callers may ask (owner, 2026-12-05).
 
   Args:
     project: The name.
     request: The current request.
     session: The database session.
-    _viewer: Read access check.
+    _principal: A signed-in user or API key.
     version: The release (default: the newest one not yanked).
     python: Target Python version (default: the newest the release supports).
     platform: Target operating system.

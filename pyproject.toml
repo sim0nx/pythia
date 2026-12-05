@@ -135,6 +135,9 @@ per-file-ignores = { "tests/**" = [
     "ERA001", # Found commented-out code
     "D", # Missing docstring
     "INP001" # File is part of an implicit namespace
+  ], "backend/cli.py" = [
+    "T201", # the CLI prints its results
+    "PLC0415", # commands import their dependencies when run, keeping start-up light
   ], "alembic/env.py" = [
     "INP001", # loaded by Alembic, not imported
   ], "alembic/versions/**" = [

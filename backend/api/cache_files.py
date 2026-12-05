@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from sqlalchemy import orm
 
 from backend.api import state as app_state
-from backend.api.files import public_location
+from backend.api.files import METADATA_SUFFIX, public_location
 from backend.api.problems import Problem
 from backend.api.reader import IndexReader
 from backend.db.base import utcnow
@@ -41,7 +41,6 @@ logger = logging.getLogger(__name__)
 
 router = fastapi.APIRouter(include_in_schema=False)
 
-METADATA_SUFFIX = '.metadata'
 PROVENANCE_SUFFIX = '.provenance'
 DOWNLOAD_TOUCH_INTERVAL = dt.timedelta(hours=1)
 QUEUE_CHUNKS = 16
@@ -120,12 +119,13 @@ async def _download(
       await asyncio.to_thread(pending.write, chunk)
       await download.send(chunk)
     counter.upstream_bytes(size)
-    if hmac.compare_digest(digest.hexdigest(), target.sha256):
-      await asyncio.to_thread(pending.commit)
-      stored = True
-      await _record_cached(request, target.row_id, size)
-    else:
+    if not hmac.compare_digest(digest.hexdigest(), target.sha256):
+      # the client's response is broken off (not ended normally), so it never takes the bytes for a complete file
       logger.error('hash mismatch for %s from upstream (expected %s, got %s); not cached', target.filename, target.sha256, digest.hexdigest())
+      return
+    await asyncio.to_thread(pending.commit)
+    stored = True
+    await _record_cached(request, target.row_id, size)
     ended = True
     await download.send(None)
   except Exception as exc:  # noqa: BLE001  # the task has no caller: log, tell the client, end
@@ -173,7 +173,8 @@ async def _stream_and_store(
       download.leave()
 
   headers = _headers(request)
-  if response.headers.get('content-length') is not None:
+  # the body is passed on decoded: upstream's length is only right if it sent the file without a content encoding
+  if response.headers.get('content-length') is not None and response.headers.get('content-encoding', 'identity') == 'identity':
     headers['Content-Length'] = response.headers['content-length']
   return fastapi.responses.StreamingResponse(body(), media_type='application/octet-stream', headers=headers)
 

@@ -85,7 +85,8 @@ The cache page also offers:
 
 ## Dependencies of local projects
 
-Every release of a local project has a **Dependencies** tab: its whole dependency tree, resolved for a target that
+For signed-in users, every release of a local project has a **Dependencies** tab (one look can make pythia ask
+upstream for hundreds of pages, so anonymous visitors do not get it): its whole dependency tree, resolved for a target that
 can be changed on the page:
 
 - **Python version**: by default the newest one the release supports (`Requires-Python`);

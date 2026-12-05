@@ -165,22 +165,6 @@ async def set_policy(
   return body
 
 
-class AdvisoryOut(pydantic.BaseModel):
-  """An OSV advisory.
-
-  Attributes:
-    id: OSV id.
-    summary: Summary.
-    aliases: Other ids.
-    malicious: A `MAL-*` advisory.
-  """
-
-  id: str
-  summary: str | None
-  aliases: list[str]
-  malicious: bool
-
-
 class UpstreamVersionOut(pydantic.BaseModel):
   """A version of an upstream project.
 
@@ -216,7 +200,7 @@ class UpstreamProjectOut(pydantic.BaseModel):
   fetched_at: dt.datetime
   stale: bool
   versions: list[UpstreamVersionOut]
-  advisories: list[AdvisoryOut]
+  advisories: list[osv.Advisory]
 
 
 @router.get('/upstream/projects/{project}')
@@ -271,7 +255,7 @@ async def get_upstream_project(project: str, request: fastapi.Request, session: 
     fetched_at=result.row.fetched_at,
     stale=result.stale,
     versions=versions,
-    advisories=[AdvisoryOut(id=item.id, summary=item.summary, aliases=item.aliases, malicious=item.malicious) for item in advisories],
+    advisories=[osv.Advisory.of(item) for item in advisories],
   )
 
 

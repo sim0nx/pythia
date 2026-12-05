@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { mdiAlertOctagon, mdiShieldAlert } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, errorMessage } from '@/api/client'
 import type { CacheProjectReport, CachedVersion } from '@/api/types'
+import AdvisoryChips from '@/components/AdvisoryChips.vue'
 import { useFormat } from '@/composables/format'
 
 /** What is in use of one upstream project (D79), shown in its expanded row: versions with license, advisories,
@@ -48,10 +48,6 @@ const headers = computed(() => [
   { title: '', key: 'data-table-expand', sortable: false },
 ])
 
-function advisoryUrl(id: string): string {
-  return `https://osv.dev/vulnerability/${encodeURIComponent(id)}`
-}
-
 function rawLicense(version: CachedVersion): string[] {
   const raw = version.license_raw as { expression?: string | null; license?: string | null; classifiers?: string[] } | null
   if (!raw) return []
@@ -91,19 +87,7 @@ function rawLicense(version: CachedVersion): string[] {
             <v-chip v-for="license in item.licenses" :key="license" size="x-small" class="mr-1">{{ license }}</v-chip>
           </template>
           <template #[`item.advisories`]="{ item }">
-            <v-chip
-              v-for="advisory in item.advisories"
-              :key="advisory.id"
-              size="x-small"
-              :color="advisory.malicious ? 'error' : 'warning'"
-              :prepend-icon="advisory.malicious ? mdiAlertOctagon : mdiShieldAlert"
-              :href="advisoryUrl(advisory.id)"
-              target="_blank"
-              rel="noopener noreferrer"
-              :title="advisory.summary ?? advisory.id"
-              class="mr-1"
-              >{{ advisory.id }}</v-chip
-            >
+            <advisory-chips :advisories="item.advisories" />
           </template>
           <template #[`item.requests`]="{ value }">{{ number(value) }}</template>
           <template #[`item.size`]="{ value }">{{ bytes(value) }}</template>

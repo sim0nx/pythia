@@ -104,20 +104,20 @@ class UpstreamClient:
     headers = {'Accept': PAGE_ACCEPT} | ({'If-None-Match': etag} if etag is not None else {})
     client = self._client_for(config)
     try:
-      response = await client.get(url, headers=headers, auth=self._auth(config, url))
+      async with client.stream('GET', url, headers=headers, auth=self._auth(config, url)) as response:
+        if response.status_code == 304:
+          return PageResult('not_modified', etag=etag)
+        if response.status_code in {404, 410}:
+          return PageResult('not_found')
+        if response.status_code != 200:
+          raise UpstreamUnavailableError(f'upstream answered {response.status_code}')
+        # read with a cap: an oversized page never ends up in memory as a whole
+        body = await _read_capped(response, MAX_PAGE_BYTES, 'upstream page too large')
     except httpx2.HTTPError as exc:
       raise UpstreamUnavailableError(f'{type(exc).__name__}: {exc}') from exc
-    if response.status_code == 304:
-      return PageResult('not_modified', etag=etag)
-    if response.status_code in {404, 410}:
-      return PageResult('not_found')
-    if response.status_code != 200:
-      raise UpstreamUnavailableError(f'upstream answered {response.status_code}')
-    if len(response.content) > MAX_PAGE_BYTES:
-      raise UpstreamUnavailableError('upstream page too large')
     try:
       # pages of big projects are megabytes of JSON: parsed off the event loop, which serves everyone else meanwhile
-      page = await asyncio.to_thread(pages.parse, response.content, response.headers.get('content-type', ''), str(response.url), name)
+      page = await asyncio.to_thread(pages.parse, body, response.headers.get('content-type', ''), str(response.url), name)
     except pages.PageError as exc:
       raise UpstreamUnavailableError(f'unparsable upstream page: {exc}') from exc
     return PageResult('ok', page=page, etag=response.headers.get('etag'))
@@ -158,12 +158,16 @@ class UpstreamClient:
     Raises:
       UpstreamUnavailableError: On network errors, a non-200 answer or an oversized body.
     """
-    chunks = []
-    size = 0
     async with self.stream(config, url) as response:
-      async for chunk in response.aiter_bytes():
-        size += len(chunk)
-        if size > MAX_SMALL_FILE_BYTES:
-          raise UpstreamUnavailableError(f'{url} is too large')
-        chunks.append(chunk)
-    return b''.join(chunks)
+      return await _read_capped(response, MAX_SMALL_FILE_BYTES, f'{url} is too large')
+
+
+async def _read_capped(response: httpx2.Response, limit: int, message: str) -> bytes:
+  chunks = []
+  size = 0
+  async for chunk in response.aiter_bytes():
+    size += len(chunk)
+    if size > limit:
+      raise UpstreamUnavailableError(message)
+    chunks.append(chunk)
+  return b''.join(chunks)

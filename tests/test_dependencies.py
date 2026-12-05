@@ -146,6 +146,7 @@ async def test_errors(client: httpx2.AsyncClient, token: str) -> None:
   assert (await client.get(url, params={'extra': 'nope'}, headers=bearer(token))).status_code == 422
   assert (await client.get(url, params={'version': '9'}, headers=bearer(token))).status_code == 404
   assert (await client.get('/api/v1/projects/nothing/dependencies', headers=bearer(token))).status_code == 404
+  assert (await client.get(url)).status_code == 401  # one request can fan out to hundreds upstream: signed-in only
 
 
 def test_default_python() -> None:

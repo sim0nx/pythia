@@ -281,13 +281,25 @@ async def test_hash_mismatch_is_not_cached(client: httpx2.AsyncClient, upstream:
   upstream.add('bad', FakeFile('bad-1.0.tar.gz', b'good bytes', OLD, corrupt=True))
   url = (await page(client, 'bad'))['files'][0]['url']
 
-  assert (await client.get(url)).content == b'good bytestampered'  # the client's own hash check fails
-  await client.get(url)
+  # the bytes went out while they arrived; at the mismatch the response is broken off, never ended as complete
+  for _ in range(2):
+    with pytest.raises(ConnectionAbortedError):
+      await client.get(url)
 
   assert len(upstream.file_requests('bad-1.0.tar.gz')) == 2
   row = await db.scalar(sa.select(UpstreamFile).execution_options(populate_existing=True))
   assert row is not None
   assert row.cached_at is None
+
+
+async def test_encoded_upstream_files_are_passed_on_decoded(client: httpx2.AsyncClient, upstream: FakeUpstream) -> None:
+  content = b'sdist bytes ' * 100
+  upstream.add('zipped', FakeFile('zipped-1.0.tar.gz', content, OLD, gzip=True))
+  url = (await page(client, 'zipped'))['files'][0]['url']
+  first = await client.get(url)
+  assert first.content == content
+  assert first.headers.get('content-length') in {None, str(len(content))}  # never the encoded length
+  assert (await client.get(url)).content == content  # cached: the decoded file, hash verified
 
 
 async def test_metadata_and_provenance(client: httpx2.AsyncClient, upstream: FakeUpstream) -> None:
@@ -545,3 +557,9 @@ def test_page_parsing_resolves_relative_urls() -> None:
   assert parsed['files'][0]['hashes'] == {'sha256': 'a' * 64}
   assert parsed['versions'] == ['1.0']
   assert (pages.version_of('Foo-1.0.zip'), pages.version_of('foo-2.0-py3-none-any.whl'), pages.version_of('README')) == ('1.0', '2.0', None)
+
+
+async def test_oversized_pages_are_refused(client: httpx2.AsyncClient, upstream: FakeUpstream, monkeypatch: pytest.MonkeyPatch) -> None:
+  upstream.add('huge', *(FakeFile(f'huge-{index}.0.tar.gz', b'x', OLD) for index in range(50)))
+  monkeypatch.setattr('backend.upstream.client.MAX_PAGE_BYTES', 1000)
+  assert (await client.get('/simple/huge/', headers=JSON)).status_code == 503

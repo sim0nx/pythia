@@ -150,19 +150,3 @@ async def remove_member(session: AsyncSession, group: Group, member_id: uuid.UUI
     raise Problem(404, 'Member not found')
   group.members.remove(member)
   await session.flush()
-
-
-async def groups_of(session: AsyncSession, *, user_id: uuid.UUID | None = None, service_account_id: uuid.UUID | None = None) -> list[Group]:
-  """Groups a user or service account belongs to.
-
-  Args:
-    session: The database session.
-    user_id: The user.
-    service_account_id: The service account.
-
-  Returns:
-    The groups, ordered by name.
-  """
-  column = GroupMember.user_id if user_id is not None else GroupMember.service_account_id
-  query = sa.select(Group).join(GroupMember, GroupMember.group_id == Group.id).where(column == (user_id or service_account_id)).order_by(Group.name)
-  return list((await session.scalars(query)).all())

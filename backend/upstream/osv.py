@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Iterator
 from typing import Any, BinaryIO
 
+import pydantic
 import sqlalchemy as sa
 from packaging.version import InvalidVersion, Version
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -190,6 +191,34 @@ class Affecting:
     if version in self.versions or (parsed is not None and any(_parse(item) == parsed for item in self.versions)):
       return True
     return parsed is not None and any(_in_range(parsed, events) for events in self.ranges)
+
+
+class Advisory(pydantic.BaseModel):
+  """An OSV advisory as the API shows it.
+
+  Attributes:
+    id: OSV id.
+    summary: Summary.
+    aliases: Other ids (CVE, ...).
+    malicious: A `MAL-*` advisory.
+  """
+
+  id: str
+  summary: str | None
+  aliases: list[str]
+  malicious: bool
+
+  @classmethod
+  def of(cls, advisory: Affecting) -> 'Advisory':
+    """The API view of a stored advisory.
+
+    Args:
+      advisory: The advisory.
+
+    Returns:
+      The view.
+    """
+    return cls(id=advisory.id, summary=advisory.summary, aliases=advisory.aliases, malicious=advisory.malicious)
 
 
 async def advisories_for(session: AsyncSession, normalized_name: str) -> list[Affecting]:

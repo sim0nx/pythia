@@ -273,6 +273,21 @@ def test_eviction_plan() -> None:
   assert eviction.plan(files, eviction.EvictionRules(), NOW) == []
 
 
+async def test_page_requests_are_recorded(*, app: fastapi.FastAPI, client: httpx2.AsyncClient, admin_key: str) -> None:
+  before = utcnow()
+  await file_urls(client, 'requests')  # first request: the page is fetched from upstream
+  await flush(app)
+  overview = (await client.get('/api/v1/cache', headers=bearer(admin_key))).json()
+  first = {item['name']: item['last_requested_at'] for item in overview['projects']}['requests']
+  assert first is not None
+  assert dt.datetime.fromisoformat(first) >= before
+
+  await file_urls(client, 'requests')  # served from the stored page
+  await flush(app)
+  overview = (await client.get('/api/v1/cache', headers=bearer(admin_key))).json()
+  assert {item['name']: item['last_requested_at'] for item in overview['projects']}['requests'] > first
+
+
 async def test_cache_administration(
   *, app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession, admin_key: str, owner_key: str, upstream: FakeUpstream
 ) -> None:
@@ -327,7 +342,8 @@ async def test_cache_evict_cli(
   assert await cli._cache_evict_async(dry_run=False) == 0
 
   assert '3 files (6000 bytes) evicted' in capsys.readouterr().out
-  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamFile).where(UpstreamFile.cached_at.is_not(None))) == 0
+  # only requested files have a row (D74): evicted files lose theirs
+  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamFile)) == 0
   assert not any(path.is_file() for path in settings.storage.cache_path.rglob('*.whl'))
 
 
@@ -395,7 +411,7 @@ async def test_proxy_served_files(app: fastapi.FastAPI, client: httpx2.AsyncClie
 
   assert (redirected.status_code, redirected.headers['location']) == (302, '/files-direct/local' + local.removeprefix('/files/local'))
   assert (first.status_code, first.content) == (200, b'r' * 1000)
-  assert (second.status_code, second.headers['location']) == (302, '/files-direct/cache' + upstream_url.removeprefix('/files/cache'))
+  assert (second.status_code, second.headers['location']) == (302, '/files-direct/cache' + upstream_url.removeprefix('/files/cache/requests'))
   assert metadata.status_code == 302
   await flush(app)
   assert await app.state.downloads.flush() is None

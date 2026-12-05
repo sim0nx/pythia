@@ -8,6 +8,7 @@ import fastapi
 import pydantic
 
 from backend.api import state as app_state
+from backend.api.problems import Problem
 from backend.api.reader import IndexViewer
 from backend.api.v1.deletion import delete_after_commit
 from backend.api.v1.schemas import Strict
@@ -15,7 +16,10 @@ from backend.auth.permissions import ProjectAction, ProjectRole
 from backend.auth.principal import CurrentPrincipal, Principal
 from backend.db.engine import DbSession
 from backend.db.models import DistributionFile, PackageType, Project, ProjectStatus, Release
+from backend.index import names
+from backend.services import dependencies
 from backend.services import projects as project_service
+from backend.upstream import config as upstream_config
 
 router = fastapi.APIRouter(prefix='/projects', tags=['projects'])
 
@@ -418,6 +422,70 @@ async def get_release(project: str, version: str, session: DbSession, _viewer: I
     core_metadata=release.core_metadata,
     readme_html=release.readme_html,
     files=[FileOut.of(item) for item in files],
+  )
+
+
+@router.get('/{project}/dependencies')
+async def get_dependencies(
+  project: str,
+  *,
+  request: fastapi.Request,
+  session: DbSession,
+  _viewer: IndexViewer,
+  version: str | None = None,
+  python: str | None = None,
+  platform: dependencies.Platform = 'linux',
+  extra: Annotated[list[str] | None, fastapi.Query()] = None,
+) -> dependencies.DependencyReport:
+  """The dependency tree of a release for a target environment (D82-D85).
+
+  Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would.
+
+  Args:
+    project: The name.
+    request: The current request.
+    session: The database session.
+    _viewer: Read access check.
+    version: The release (default: the newest one not yanked).
+    python: Target Python version (default: the newest the release supports).
+    platform: Target operating system.
+    extra: Extras of the release to switch on (repeatable).
+
+  Returns:
+    The tree.
+
+  Raises:
+    Problem: 404 unknown project or release, 422 unknown Python version or extra.
+  """
+  row = await project_service.get_project(session, project)
+  releases = await project_service.releases_of(session, row)
+  if version is not None:
+    release = await project_service.get_release(session, row, version)
+  else:
+    latest = _latest(releases)
+    if latest is None:
+      raise Problem(404, 'Release not found', 'the project has no releases yet')
+    release = latest
+  if python is not None and python not in dependencies.PYTHONS:
+    raise Problem(422, 'Unknown Python version', f'choose one of {", ".join(dependencies.PYTHONS)}')
+  declared = {names.normalize(item) for item in (release.core_metadata or {}).get('provides_extra') or []}
+  selected = frozenset(names.normalize(item) for item in extra or [])
+  if selected - declared:
+    raise Problem(422, 'Unknown extra', f'{release.version} declares no extra {", ".join(sorted(selected - declared))}')
+  target = dependencies.Target(python or dependencies.default_python(release.requires_python), platform, selected)
+  cache = app_state.settings_cache(request)
+  # the resolver opens sessions of its own (concurrent lookups); nothing of this request may hold a write lock meanwhile
+  await session.commit()
+  return await dependencies.resolve(
+    app_state.database(request),
+    app_state.cache_storage(request),
+    app_state.upstream(request),
+    await upstream_config.cached_config(cache),
+    await upstream_config.cached_policy(cache),
+    project=row,
+    release=release,
+    versions=[item.version for item in reversed(releases)],
+    target=target,
   )
 
 

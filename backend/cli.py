@@ -236,6 +236,32 @@ def _cache_evict(args: argparse.Namespace) -> int:
   return asyncio.run(_cache_evict_async(dry_run=args.dry_run))
 
 
+async def _cache_analyse_async(*, again: bool, verbose: bool) -> int:
+  from backend.db.base import utcnow  # noqa: PLC0415  # keep CLI start-up light
+  from backend.db.engine import Database  # noqa: PLC0415
+  from backend.services import cache_analysis  # noqa: PLC0415
+  from backend.settings import get_settings  # noqa: PLC0415
+  from backend.storage.filesystem import FileSystemStorage  # noqa: PLC0415
+
+  settings = get_settings()
+  database = Database(settings.database.url)
+  try:
+    async with database.session() as session:
+      result = await cache_analysis.analyse(session, FileSystemStorage(settings.storage.cache_path), utcnow(), again=again)
+  finally:
+    await database.dispose()
+  if verbose:
+    for filename, found in result.files:
+      requires = ', '.join(sorted({item['name'] + (' (extra)' if item['optional'] else '') for item in found.requires})) or '-'
+      print(f'{filename}: license {found.license!r}; requires {requires}')  # noqa: T201
+  print(f'{result.analysed} files analysed, {result.projects} projects completed')  # noqa: T201
+  return 0
+
+
+def _cache_analyse(args: argparse.Namespace) -> int:
+  return asyncio.run(_cache_analyse_async(again=args.again, verbose=args.verbose))
+
+
 def build_parser() -> argparse.ArgumentParser:
   """Argument parser with all sub-commands.
 
@@ -278,6 +304,12 @@ def build_parser() -> argparse.ArgumentParser:
   cache_evict = cache_commands.add_parser('evict', help='evict cached upstream files according to the eviction rules (run by a timer)')
   cache_evict.add_argument('--dry-run', action='store_true', help='only list what would be evicted')
   cache_evict.set_defaults(func=_cache_evict)
+  cache_analyse = cache_commands.add_parser('analyse', help='read license, dependencies and summary of newly cached files from local data (run by a timer)')
+  cache_analyse.add_argument(
+    '--again', action='store_true', help='also re-read files analysed before (e.g. after an upgrade that changes the license grouping)'
+  )
+  cache_analyse.add_argument('--verbose', '-v', action='store_true', help='print what was found per file')
+  cache_analyse.set_defaults(func=_cache_analyse)
 
   return parser
 

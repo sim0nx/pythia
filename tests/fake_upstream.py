@@ -22,6 +22,7 @@ class FakeFile:
   metadata: bytes | None = None
   provenance: bytes | None = None
   yanked: bool | str = False
+  requires_python: str | None = None
   # serve other bytes than announced (hash mismatch)
   corrupt: bool = False
 
@@ -67,6 +68,8 @@ class FakeUpstream:
       'size': len(item.content),
       'yanked': item.yanked,
     }
+    if item.requires_python is not None:
+      entry['requires-python'] = item.requires_python
     if item.upload_time is not None:
       entry['upload-time'] = item.upload_time.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
     if item.metadata is not None:

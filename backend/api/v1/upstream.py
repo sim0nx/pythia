@@ -251,8 +251,8 @@ async def get_upstream_project(project: str, request: fastapi.Request, session: 
   malicious = [advisory for advisory in advisories if advisory.malicious] if policy.hide_malicious else []
   now = utcnow()
   uploads: dict[str, list[dt.datetime | None]] = {}
-  for entry in page['files']:
-    version = pages.version_of(entry['filename'])
+  for entry in map(pages.current, page['files']):
+    version = entry['version']
     if version is not None:
       uploads.setdefault(version, []).append(pages.upload_time(entry['upload_time']))
   versions = [

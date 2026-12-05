@@ -46,7 +46,7 @@ sudo -u pythia .venv/bin/pythia create-admin --email admin@example.org --full-na
 ```
 
 The unit runs `scripts/serve.sh`, which migrates the database (`alembic upgrade head`) and then starts granian on
-`/run/pythia/socket` (mode 0660, group `pythia`) with 4 workers. The unit is sandboxed: read-only filesystem except
+`/run/pythia/socket` (mode 0660, group `pythia`) with `server.workers` worker processes (default 4). The unit is sandboxed: read-only filesystem except
 `data/`, no capabilities, private `/tmp`, a system call filter. Add the reverse proxy's user to the group `pythia`
 (`usermod -aG pythia www-data`) and configure it as in [reverse proxy](reverse-proxy.md).
 
@@ -56,7 +56,7 @@ Then enable the maintenance jobs: copy `deploy/systemd/pythia-*.service` and `py
 ```bash
 cp deploy/systemd/pythia-*.service deploy/systemd/pythia-*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-osv-refresh.timer
+systemctl enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-cache-analyse.timer pythia-osv-refresh.timer
 ```
 
 Logs: `journalctl -u pythia` (access log and application log), `journalctl -u pythia-<job>`.

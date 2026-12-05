@@ -1,5 +1,6 @@
 """Simple Repository API (`/simple/`): local projects, else the upstream page (pass-through, D2), rewritten to `/files/cache/`."""
 
+import re
 import urllib.parse
 
 import fastapi
@@ -15,7 +16,6 @@ from backend.index import simple as render
 from backend.services import projects as project_service
 from backend.upstream import cache as upstream_cache
 from backend.upstream import config as upstream_config
-from backend.upstream import pages
 from backend.upstream.client import UpstreamUnavailableError
 
 router = fastapi.APIRouter(include_in_schema=False)
@@ -38,8 +38,13 @@ def _response(body: str, content_type: str, headers: dict[str, str] | None = Non
   return fastapi.Response(body, media_type=media_type, headers={'Vary': 'Accept', 'Cache-Control': 'max-age=0, must-revalidate'} | (headers or {}))
 
 
-def _cache_url(sha256: str, filename: str) -> str:
-  return f'{CACHE_PREFIX}/{sha256[:2]}/{sha256}/{urllib.parse.quote(filename)}'
+# distribution filenames rarely need quoting; quote() is the slow part of a page with thousands of files
+_URL_SAFE = re.compile(r'^[A-Za-z0-9._~-]+$')
+
+
+def _cache_url(project: str, sha256: str, filename: str) -> str:
+  name = filename if _URL_SAFE.match(filename) is not None else urllib.parse.quote(filename)
+  return f'{CACHE_PREFIX}/{project}/{sha256[:2]}/{sha256}/{name}'
 
 
 async def _upstream_detail(request: fastapi.Request, session: DbSession, name: str, content_type: str) -> fastapi.Response:
@@ -54,6 +59,7 @@ async def _upstream_detail(request: fastapi.Request, session: DbSession, name: s
     result = await upstream_cache.lookup(session, app_state.upstream(request), config, name)
   except UpstreamUnavailableError as exc:
     raise Problem(503, 'Upstream unavailable', 'the upstream index cannot be reached and no copy of this page is stored') from exc
+  app_state.downloads(request).page_requested(name)  # last request (written by the statistics flush, no write here)
   if not result.found or result.row is None:
     raise Problem(404, 'Project not found')
   view = await upstream_cache.page_view(session, result.row, policy)
@@ -62,14 +68,14 @@ async def _upstream_detail(request: fastapi.Request, session: DbSession, name: s
   for item in view.files:
     entry = item.entry
     sha256 = entry['hashes']['sha256']
-    url = _cache_url(sha256, entry['filename'])
+    url = _cache_url(view.name, sha256, entry['filename'])
     entries.append(
       render.SimpleFile(
         filename=entry['filename'],
         url=url,
         sha256=sha256,
         size=entry['size'],
-        upload_time=pages.upload_time(entry['upload_time']),
+        upload_time=entry['upload_time'],
         requires_python=entry['requires_python'],
         metadata_sha256=entry['metadata_sha256'],
         has_metadata=entry['has_metadata'],

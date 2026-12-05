@@ -12,12 +12,14 @@ Background work runs as CLI commands started by timers. The samples run them as 
 | prune | `pythia prune` | daily 03:00 | Deletes audit events, download statistics and unused upstream pages older than the `prune.*` periods, expired sessions and stale sign-in state |
 | retention | `pythia retention` | daily 03:30 | Deletes local releases according to the retention rules |
 | cache-evict | `pythia cache evict` | daily 04:00 | Evicts cached upstream files according to the eviction rules |
+| cache-analyse | `pythia cache analyse` | every 10 minutes | Reads license, dependencies and summary of newly cached files for the cache page (local files only) |
 | osv-refresh | `pythia osv refresh` | every 4 hours | Downloads the OSV advisories for PyPI (needed to hide malicious releases) |
 
 `pythia retention --dry-run` and `pythia cache evict --dry-run` show what a run would delete; the web UI has the
 same previews. Without internet access, fetch `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip`
 elsewhere and import it with `pythia osv refresh --file all.zip`. Deletions by retention and eviction runs are
-recorded in the audit log.
+recorded in the audit log. `pythia cache analyse --verbose` prints what it found per file; `--again` re-reads
+files analysed before (after an upgrade that changes the license grouping).
 
 ## Retention
 

@@ -114,6 +114,30 @@ def _sdist_metadata(source: BinaryIO, filename: str) -> bytes:
   raise InvalidDistributionError(f'Sdist has no {expected}')
 
 
+def core_metadata(source: BinaryIO, filename: str) -> bytes:
+  """The core metadata file of a wheel or `.tar.gz` sdist, without validating it (blocking; for cached upstream files).
+
+  Args:
+    source: The distribution (seekable).
+    filename: Its filename (wheels: name and version locate the `.dist-info` folder).
+
+  Returns:
+    The METADATA or PKG-INFO bytes.
+
+  Raises:
+    InvalidDistributionError: If the file is no wheel or sdist, or has no readable metadata.
+  """
+  if filename.endswith('.whl'):
+    try:
+      name, version, _build, _tags = utils.parse_wheel_filename(filename)
+    except (utils.InvalidWheelFilename, ValueError) as exc:
+      raise InvalidDistributionError(f'Invalid wheel filename: {exc}') from exc
+    return _wheel_metadata(source, str(name), version)
+  if filename.endswith('.tar.gz'):
+    return _sdist_metadata(source, filename)
+  raise InvalidDistributionError('only wheels and .tar.gz sdists carry readable metadata')
+
+
 def _validate(data: bytes) -> tuple[metadata.Metadata, dict[str, Any]]:
   raw, unparsed = metadata.parse_email(data)
   if unparsed:

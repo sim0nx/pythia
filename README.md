@@ -72,6 +72,7 @@ Local debugging with hot reload, using a `config.yaml` in the project folder (gi
 ```bash
 ./debug_backend.sh    # migrations, then the backend on http://127.0.0.1:8000 (auto-reload, /api/docs with server.debug)
 ./debug_frontend.sh   # the web UI on http://localhost:5173, proxying /api, /simple, /files and /legacy to the backend
+./debug_analyse.sh    # the cache analysis once (WATCH=10 to repeat, --again to re-read all files), printing what it found
 ```
 
 The web UI is served by the backend from the committed build in `frontend/dist`; after changing the frontend,

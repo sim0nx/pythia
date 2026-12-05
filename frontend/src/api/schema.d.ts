@@ -408,7 +408,19 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    get?: never
+    /**
+     * Project Report
+     * @description What is in use of one upstream project: versions, licenses, advisories, requests, dependencies (D79).
+     *
+     *     Args:
+     *       project: The name.
+     *       session: The database session.
+     *       _manager: Requires `cache.manage`.
+     *
+     *     Returns:
+     *       The report.
+     */
+    get: operations['project_report_api_v1_cache_projects__project__get']
     put?: never
     post?: never
     /**
@@ -1297,6 +1309,44 @@ export interface paths {
      *       principal: The caller.
      */
     delete: operations['delete_project_api_v1_projects__project__delete']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/projects/{project}/dependencies': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Dependencies
+     * @description The dependency tree of a release for a target environment (D82-D85).
+     *
+     *     Missing upstream pages and the core metadata of chosen versions are fetched and cached, as an install would.
+     *
+     *     Args:
+     *       project: The name.
+     *       request: The current request.
+     *       session: The database session.
+     *       _viewer: Read access check.
+     *       version: The release (default: the newest one not yanked).
+     *       python: Target Python version (default: the newest the release supports).
+     *       platform: Target operating system.
+     *       extra: Extras of the release to switch on (repeatable).
+     *
+     *     Returns:
+     *       The tree.
+     *
+     *     Raises:
+     *       Problem: 404 unknown project or release, 422 unknown Python version or extra.
+     */
+    get: operations['get_dependencies_api_v1_projects__project__dependencies_get']
+    put?: never
+    post?: never
+    delete?: never
     options?: never
     head?: never
     patch?: never
@@ -2639,6 +2689,26 @@ export type webhooks = Record<string, never>
 export interface components {
   schemas: {
     /**
+     * Advisory
+     * @description An OSV advisory affecting a version.
+     *
+     *     Attributes:
+     *       id: OSV id.
+     *       summary: Summary.
+     *       aliases: Other ids (CVE, ...).
+     *       malicious: A `MAL-*` advisory.
+     */
+    Advisory: {
+      /** Aliases */
+      aliases: string[]
+      /** Id */
+      id: string
+      /** Malicious */
+      malicious: boolean
+      /** Summary */
+      summary: string | null
+    }
+    /**
      * AdvisoryOut
      * @description An OSV advisory.
      *
@@ -2769,8 +2839,20 @@ export interface components {
      *       bytes: Their size.
      *       last_download_at: Latest download of a cached file.
      *       last_requested_at: Latest request for its page.
+     *       status: Upstream status marker (active, archived, quarantined, deprecated).
+     *       latest_version: Newest upstream release.
+     *       versions: Cached versions, oldest first.
+     *       outdated: The newest cached version is older than `latest_version`.
+     *       licenses: License groups of the analysed cached files (D81).
+     *       pending: Cached files not analysed yet (`pythia cache analyse`).
+     *       advisories: OSV advisories affecting a cached version.
+     *       malicious: One of them is a `MAL-*` advisory.
+     *       yanked: Cached versions yanked upstream.
+     *       requests: Downloads from the cache in the statistics period.
      */
     CacheProject: {
+      /** Advisories */
+      advisories: number
       /** Bytes */
       bytes: number
       /** Files */
@@ -2781,10 +2863,109 @@ export interface components {
       last_download_at: string | null
       /** Last Requested At */
       last_requested_at: string | null
+      /** Latest Version */
+      latest_version: string | null
+      /** Licenses */
+      licenses: string[]
+      /** Malicious */
+      malicious: boolean
       /** Name */
       name: string
+      /** Outdated */
+      outdated: boolean
+      /** Pending */
+      pending: number
       /** Pinned */
       pinned: boolean
+      /** Requests */
+      requests: number
+      /** Status */
+      status: string | null
+      /** Versions */
+      versions: string[]
+      /** Yanked */
+      yanked: number
+    }
+    /**
+     * CachedFile
+     * @description A cached file of a version.
+     *
+     *     Attributes:
+     *       filename: Filename.
+     *       size: Size on disk.
+     *       cached_at: First stored.
+     *       last_download_at: Last download.
+     *       requires_python: Requires-Python.
+     *       yanked: Yanked upstream.
+     *       yanked_reason: Reason of the yank.
+     *       license: License group; None until analysed.
+     *       requests: Downloads from the cache (statistics period).
+     */
+    CachedFile: {
+      /** Cached At */
+      cached_at: string | null
+      /** Filename */
+      filename: string
+      /** Last Download At */
+      last_download_at: string | null
+      /** License */
+      license: string | null
+      /** Requests */
+      requests: number
+      /** Requires Python */
+      requires_python: string | null
+      /** Size */
+      size: number | null
+      /** Yanked */
+      yanked: boolean
+      /** Yanked Reason */
+      yanked_reason: string | null
+    }
+    /**
+     * CachedVersion
+     * @description A version in use.
+     *
+     *     Attributes:
+     *       version: The version.
+     *       files: Its cached files.
+     *       licenses: License groups of its analysed files.
+     *       license_raw: Declared license values (of the first analysed file).
+     *       summary: Summary from the core metadata.
+     *       requires_python: Requires-Python values of its files.
+     *       requests: Downloads of its files from the cache.
+     *       size: Size of its files.
+     *       yanked: A file of it is yanked upstream.
+     *       advisories: OSV advisories affecting it.
+     *       first_cached_at: First file stored.
+     *       last_download_at: Last download of a file.
+     */
+    CachedVersion: {
+      /** Advisories */
+      advisories: components['schemas']['Advisory'][]
+      /** Files */
+      files: components['schemas']['CachedFile'][]
+      /** First Cached At */
+      first_cached_at: string | null
+      /** Last Download At */
+      last_download_at: string | null
+      /** License Raw */
+      license_raw: {
+        [key: string]: unknown
+      } | null
+      /** Licenses */
+      licenses: string[]
+      /** Requests */
+      requests: number
+      /** Requires Python */
+      requires_python: string[]
+      /** Size */
+      size: number
+      /** Summary */
+      summary: string | null
+      /** Version */
+      version: string
+      /** Yanked */
+      yanked: boolean
     }
     /**
      * ClassifierCount
@@ -2895,6 +3076,170 @@ export interface components {
        * @default 0
        */
       upstream_bytes: number
+    }
+    /**
+     * Dependency
+     * @description A link between two projects (from Requires-Dist).
+     *
+     *     Attributes:
+     *       name: The other project.
+     *       optional: Only with an extra.
+     *       cached: The other project has files in the cache.
+     */
+    Dependency: {
+      /** Cached */
+      cached: boolean
+      /** Name */
+      name: string
+      /** Optional */
+      optional: boolean
+    }
+    /**
+     * DependencyConstraint
+     * @description A range asked for by a parent.
+     *
+     *     Attributes:
+     *       parent: The parent project.
+     *       parent_version: Its chosen version.
+     *       requirement: The Requires-Dist line as written.
+     *       specifier: The version range ('' for any).
+     */
+    DependencyConstraint: {
+      /** Parent */
+      parent: string
+      /** Parent Version */
+      parent_version: string | null
+      /** Requirement */
+      requirement: string
+      /** Specifier */
+      specifier: string
+    }
+    /**
+     * DependencyEdge
+     * @description A dependency between two nodes.
+     *
+     *     Attributes:
+     *       parent: The requiring project.
+     *       child: The required project.
+     *       requirement: The Requires-Dist line.
+     *       extra: The parent's extra that brings it in, if any.
+     */
+    DependencyEdge: {
+      /** Child */
+      child: string
+      /** Extra */
+      extra: string | null
+      /** Parent */
+      parent: string
+      /** Requirement */
+      requirement: string
+    }
+    /**
+     * DependencyNode
+     * @description A project in the resolved tree.
+     *
+     *     Attributes:
+     *       name: Normalized name.
+     *       version: Chosen version (None when unresolved).
+     *       source: Where the version comes from: the release itself (`root`), a local project, a version already cached, an
+     *         upstream version not cached yet, or nothing (`unresolved`).
+     *       reason: Why it is unresolved, or `conflict` / `requires_python` details for a resolved node (see `Reason`).
+     *       depth: Shortest distance from the root.
+     *       extras: Extras asked for by its parents.
+     *       constraints: The ranges asking for it.
+     *       requirements_known: Its dependencies could be read.
+     *       license: License group (D81).
+     *       summary: Summary.
+     *       requires_python: Requires-Python of the chosen version.
+     *       yanked: The chosen version is yanked (only chosen when nothing else matches).
+     *       latest_version: Newest release available.
+     *       outdated: A newer release exists.
+     *       advisories: OSV advisories affecting the chosen version.
+     */
+    DependencyNode: {
+      /** Advisories */
+      advisories: components['schemas']['Advisory'][]
+      /** Constraints */
+      constraints: components['schemas']['DependencyConstraint'][]
+      /** Depth */
+      depth: number
+      /** Extras */
+      extras: string[]
+      /** Latest Version */
+      latest_version: string | null
+      /** License */
+      license: string | null
+      /** Name */
+      name: string
+      /** Outdated */
+      outdated: boolean
+      /** Reason */
+      reason: ('conflict' | 'no_match' | 'requires_python' | 'not_found' | 'blocked' | 'unavailable') | null
+      /** Requirements Known */
+      requirements_known: boolean
+      /** Requires Python */
+      requires_python: string | null
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: 'root' | 'local' | 'cache' | 'upstream' | 'unresolved'
+      /** Summary */
+      summary: string | null
+      /** Version */
+      version: string | null
+      /** Yanked */
+      yanked: boolean
+    }
+    /**
+     * DependencyReport
+     * @description The dependency tree of a release.
+     *
+     *     Attributes:
+     *       name: The project (normalized).
+     *       version: The release.
+     *       versions: All releases of the project, newest first.
+     *       extras: Extras the release declares.
+     *       requires_python: The release's Requires-Python.
+     *       pythons: Python versions offered as targets.
+     *       python: The target Python version.
+     *       platform: The target operating system.
+     *       selected_extras: The extras switched on.
+     *       nodes: The projects, the root first, then by depth and name.
+     *       edges: The dependencies.
+     *       skipped: Requirements not for this target.
+     *       complete: Resolution settled (False if it stopped at a limit; the tree is then a best effort).
+     */
+    DependencyReport: {
+      /** Complete */
+      complete: boolean
+      /** Edges */
+      edges: components['schemas']['DependencyEdge'][]
+      /** Extras */
+      extras: string[]
+      /** Name */
+      name: string
+      /** Nodes */
+      nodes: components['schemas']['DependencyNode'][]
+      /**
+       * Platform
+       * @enum {string}
+       */
+      platform: 'linux' | 'macos' | 'windows'
+      /** Python */
+      python: string
+      /** Pythons */
+      pythons: string[]
+      /** Requires Python */
+      requires_python: string | null
+      /** Selected Extras */
+      selected_extras: string[]
+      /** Skipped */
+      skipped: components['schemas']['SkippedRequirement'][]
+      /** Version */
+      version: string
+      /** Versions */
+      versions: string[]
     }
     /**
      * EvictionCandidate
@@ -3161,8 +3506,12 @@ export interface components {
      *       index_url: Simple API root for installers (from `server.public_url`, else the request).
      *       upload_url: Upload endpoint for uv and twine.
      *       read_mode: public or authenticated.
+     *       allow_external_images: README images from other sites are shown (D36); the web UI enforces it itself as well,
+     *         because the CSP of the backend's index.html is not there when the UI is served elsewhere (Vite dev server).
      */
     Instance: {
+      /** Allow External Images */
+      allow_external_images: boolean
       /** Index Url */
       index_url: string
       read_mode: components['schemas']['ReadMode']
@@ -3713,6 +4062,38 @@ export interface components {
        * Format: date-time
        */
       updated_at: string
+    }
+    /**
+     * ProjectReport
+     * @description What is in use of one upstream project.
+     *
+     *     Attributes:
+     *       name: Normalized name.
+     *       status: Upstream status marker.
+     *       latest_version: Newest upstream release.
+     *       outdated: The newest cached version is older.
+     *       versions: Cached versions, newest first.
+     *       dependencies: What its cached versions require.
+     *       dependents: Cached projects that require it.
+     *       pending: Cached files not analysed yet.
+     */
+    ProjectReport: {
+      /** Dependencies */
+      dependencies: components['schemas']['Dependency'][]
+      /** Dependents */
+      dependents: components['schemas']['Dependency'][]
+      /** Latest Version */
+      latest_version: string | null
+      /** Name */
+      name: string
+      /** Outdated */
+      outdated: boolean
+      /** Pending */
+      pending: number
+      /** Status */
+      status: string | null
+      /** Versions */
+      versions: components['schemas']['CachedVersion'][]
     }
     /**
      * ProjectRetention
@@ -4330,6 +4711,20 @@ export interface components {
       last_seen_at: string
       /** User Agent */
       user_agent: string | null
+    }
+    /**
+     * SkippedRequirement
+     * @description A requirement whose marker does not apply to the target.
+     *
+     *     Attributes:
+     *       parent: The requiring project.
+     *       requirement: The Requires-Dist line.
+     */
+    SkippedRequirement: {
+      /** Parent */
+      parent: string
+      /** Requirement */
+      requirement: string
     }
     /**
      * StatusUpdate
@@ -5197,6 +5592,37 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['EvictionResult']
+        }
+      }
+    }
+  }
+  project_report_api_v1_cache_projects__project__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        project: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProjectReport']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
@@ -6225,6 +6651,42 @@ export interface operations {
           [name: string]: unknown
         }
         content?: never
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_dependencies_api_v1_projects__project__dependencies_get: {
+    parameters: {
+      query?: {
+        version?: string | null
+        python?: string | null
+        platform?: 'linux' | 'macos' | 'windows'
+        extra?: string[] | null
+      }
+      header?: never
+      path: {
+        project: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['DependencyReport']
+        }
       }
       /** @description Validation Error */
       422: {

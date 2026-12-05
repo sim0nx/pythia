@@ -21,6 +21,8 @@ class UpstreamProject(UUIDPrimaryKeyMixin, Base):
     fetched_at: Last successful contact with upstream for this project (start of the TTL).
     last_requested_at: Last time a client asked for the page.
     pinned: Exempt from cache eviction (D5).
+    status: Upstream status marker of the stored page (active, archived, quarantined, deprecated).
+    latest_version: Newest final release on the stored page (newest pre-release if there is none).
   """
 
   __tablename__ = 'upstream_project'
@@ -32,6 +34,8 @@ class UpstreamProject(UUIDPrimaryKeyMixin, Base):
   fetched_at: orm.Mapped[dt.datetime]
   last_requested_at: orm.Mapped[dt.datetime | None]
   pinned: orm.Mapped[bool] = orm.mapped_column(default=False, server_default=sa.false())
+  status: orm.Mapped[str | None] = orm.mapped_column(sa.String(20))
+  latest_version: orm.Mapped[str | None] = orm.mapped_column(sa.String(100))
 
 
 class UpstreamFile(UUIDPrimaryKeyMixin, Base):
@@ -49,6 +53,14 @@ class UpstreamFile(UUIDPrimaryKeyMixin, Base):
     cached_at: When the file was stored locally; None = not yet.
     cached_size: Size of the stored file.
     last_download_at: Last download by a client (eviction, phase 5).
+    yanked: Yanked upstream.
+    yanked_reason: Reason given for the yank.
+    requires_python: Requires-Python announced by upstream.
+    analysed_at: When `pythia cache analyse` read the file's core metadata (D77); None = not yet.
+    license: License group (D81): SPDX expression, SPDX id from a classifier, short License field, or `Unknown`.
+    license_raw: The declared values (`expression`, `license`, `classifiers`).
+    summary: Summary from the core metadata.
+    requires: Dependencies from Requires-Dist (`name`, `optional` = only with an extra).
   """
 
   __tablename__ = 'upstream_file'
@@ -65,6 +77,14 @@ class UpstreamFile(UUIDPrimaryKeyMixin, Base):
   cached_at: orm.Mapped[dt.datetime | None]
   cached_size: orm.Mapped[int | None] = orm.mapped_column(sa.BigInteger)
   last_download_at: orm.Mapped[dt.datetime | None]
+  yanked: orm.Mapped[bool] = orm.mapped_column(default=False, server_default=sa.false())
+  yanked_reason: orm.Mapped[str | None] = orm.mapped_column(sa.String(1000))
+  requires_python: orm.Mapped[str | None] = orm.mapped_column(sa.String(500))
+  analysed_at: orm.Mapped[dt.datetime | None]
+  license: orm.Mapped[str | None] = orm.mapped_column(sa.String(200))
+  license_raw: orm.Mapped[Any] = orm.mapped_column(sa.JSON, nullable=True)
+  summary: orm.Mapped[str | None] = orm.mapped_column(sa.String(1000))
+  requires: orm.Mapped[Any] = orm.mapped_column(sa.JSON, nullable=True)
 
 
 class OsvAdvisory(Base):

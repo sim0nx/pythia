@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { api, errorMessage } from '@/api/client'
 import type { Role, RoleMapping, SecuritySettings, UiOptions } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { useInstanceStore } from '@/stores/instance'
 import { useNotifyStore } from '@/stores/notify'
 import { requiredLabel } from '@/composables/required'
 import PageHeader from '@/components/PageHeader.vue'
@@ -34,11 +35,14 @@ async function setRequireMfa(value: boolean | null): Promise<void> {
 // --- web UI (admin, D36) ------------------------------------------------------------------------------------------------
 const ui = ref<UiOptions | null>(null)
 const uiBusy = ref(false)
+const instance = useInstanceStore()
 
 async function setExternalImages(value: boolean | null): Promise<void> {
   uiBusy.value = true
   try {
     ui.value = await api.put<UiOptions>('/settings/ui', { allow_external_images: !!value })
+    // project pages of this tab follow at once (the instance facts are loaded once per page load)
+    if (instance.instance) instance.instance.allow_external_images = ui.value.allow_external_images
     notify.success(t('admin.settings.saved'))
   } catch (err) {
     notify.error(errorMessage(err))

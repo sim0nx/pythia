@@ -7,6 +7,10 @@ set -eu
 umask 0027
 if [ "${1:-}" = granian ]; then
   alembic upgrade head
+  # worker processes from server.workers (PYTHIA_SERVER__WORKERS, default 4); a --workers argument in the command wins
+  workers="$(python -c 'from backend.settings import load_settings; print(load_settings().server.workers)')"
+  shift
+  exec granian --workers "$workers" "$@"
 fi
 
 exec "$@"

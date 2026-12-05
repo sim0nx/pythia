@@ -1,0 +1,39 @@
+# Read license, dependencies and summary of newly cached upstream files from local data (D77, D78): the cache page
+# shows them. Reads only files on disk, never asks upstream.
+# Started by pythia-cache-analyse.timer; install both next to pythia.service:
+#   cp deploy/systemd/pythia-cache-analyse.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now pythia-cache-analyse.timer
+# Run it once by hand: systemctl start pythia-cache-analyse.service; output: journalctl -u pythia-cache-analyse.service
+
+[Unit]
+Description=pythia: analyse newly cached upstream files (license, dependencies)
+After=pythia.service
+
+[Service]
+Type=oneshot
+User=pythia
+Group=pythia
+# same settings, file modes and sandbox as pythia.service
+UMask=0027
+WorkingDirectory=/opt/pythia
+# EnvironmentFile=/etc/pythia/env
+# Environment=HTTPS_PROXY=http://proxy.example.org:3128
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pythia/.venv/bin/pythia cache analyse
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/pythia/data
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# no upstream traffic: network only for a PostgreSQL database
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+NoNewPrivileges=true
+PrivateUsers=true

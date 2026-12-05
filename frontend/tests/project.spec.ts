@@ -1,7 +1,7 @@
 import { mdiBookOpenVariant, mdiGithub, mdiHome, mdiLink } from '@mdi/js'
 import { describe, expect, it } from 'vitest'
 
-import { groupClassifiers, people, projectLinks, stringList, wheelTags } from '@/composables/project'
+import { groupClassifiers, people, projectLinks, stringList, wheelTags, withoutExternalImages } from '@/composables/project'
 
 describe('project metadata helpers', () => {
   it('picks link icons by domain, then by label, and drops unsafe URLs', () => {
@@ -59,5 +59,29 @@ describe('project metadata helpers', () => {
     // a name given in both fields is shown once; invalid addresses are not linked
     expect(people('Ann Lee', 'Ann Lee <ann@example.org>')).toEqual([{ name: 'Ann Lee', email: 'ann@example.org' }])
     expect(people(undefined, 'Ann <not an address>')).toEqual([{ name: 'Ann', email: null }])
+  })
+})
+
+describe('withoutExternalImages', () => {
+  const origin = 'https://pythia.example.org'
+
+  it('replaces images from other sites by their alt text and keeps own images', () => {
+    const html = [
+      '<p><a href="https://ci.example.com/"><img src="https://img.shields.io/badge/ci-passing-green" alt="CI"></a></p>',
+      '<p><img src="//cdn.example.com/shot.png"><img src="/files/local/logo.png" alt="logo"></p>',
+      '<p><img src="https://pythia.example.org/a.png" srcset="https://evil.example/b.png 2x" alt="mixed"></p>',
+      '<picture><source srcset="https://cdn.example.com/dark.png"><img src="/light.png" alt="pic"></picture>',
+    ].join('')
+    const document = new DOMParser().parseFromString(withoutExternalImages(html, origin), 'text/html')
+
+    expect([...document.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['/files/local/logo.png', '/light.png'])
+    expect([...document.querySelectorAll('.readme-image-alt')].map((text) => text.textContent)).toEqual(['CI', 'mixed'])
+    expect(document.querySelectorAll('source')).toHaveLength(0)
+    expect(document.querySelector('a')?.getAttribute('href')).toBe('https://ci.example.com/')
+  })
+
+  it('keeps alt text as text, never as markup', () => {
+    const out = withoutExternalImages('<img src="https://x.example/a.png" alt="&lt;b&gt;bold&lt;/b&gt;">', origin)
+    expect(out).toBe('<span class="readme-image-alt">&lt;b&gt;bold&lt;/b&gt;</span>')
   })
 })

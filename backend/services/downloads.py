@@ -1,7 +1,8 @@
 """Download statistics (D61): counted in memory per worker and written in batches (no database write per download).
 
 Counts only: per distribution file and day, plus cache hits/misses and bytes fetched from upstream. The last
-download time of local files (for retention, D58) is written with the same flush.
+download time of local files (for retention, D58) and the last request of upstream pages (cache view, page pruning)
+are written with the same flush.
 """
 
 import asyncio
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.base import utcnow
 from backend.db.engine import Database
-from backend.db.models import CacheTrafficDaily, DistributionFile, DownloadDaily
+from backend.db.models import CacheTrafficDaily, DistributionFile, DownloadDaily, UpstreamProject
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class DownloadCounter:
     self._counts: Counter[tuple[dt.date, str, str, str]] = Counter()
     self._traffic: dict[dt.date, _Traffic] = {}
     self._latest: dict[uuid.UUID, dt.datetime] = {}
+    self._pages: dict[str, dt.datetime] = {}
     self._lock = asyncio.Lock()
 
   def record(self, source: str, project: str, filename: str, *, local_file_id: uuid.UUID | None = None) -> None:
@@ -67,6 +69,14 @@ class DownloadCounter:
     self._counts[(now.date(), source, project[:200], filename[:255])] += 1
     if local_file_id is not None:
       self._latest[local_file_id] = now
+
+  def page_requested(self, project: str) -> None:
+    """Note a request for an upstream project's page (its `last_requested_at`).
+
+    Args:
+      project: Normalized project name.
+    """
+    self._pages[project] = utcnow()
 
   def cache_hit(self) -> None:
     """Count a download served from the cache."""
@@ -87,13 +97,14 @@ class DownloadCounter:
   async def flush(self) -> None:
     """Write the buffered counts; on failure they are kept for the next attempt."""
     async with self._lock:
-      counts, traffic, latest = self._counts, self._traffic, self._latest
-      self._counts, self._traffic, self._latest = Counter(), {}, {}
-      if not counts and not traffic and not latest:
+      counts, traffic, latest, requested = self._counts, self._traffic, self._latest, self._pages
+      self._counts, self._traffic, self._latest, self._pages = Counter(), {}, {}, {}
+      if not counts and not traffic and not latest and not requested:
         return
       try:
         async with self._database.session() as session:
           await _write(session, counts, traffic, latest)
+          await _write_requests(session, requested)
           await session.commit()
       except SQLAlchemyError:
         logger.exception('could not write download statistics; keeping them for the next flush')
@@ -102,6 +113,8 @@ class DownloadCounter:
           self._traffic.setdefault(day, _Traffic()).add(values)
         for file_id, at in latest.items():
           self._latest[file_id] = max(at, self._latest.get(file_id, at))
+        for project, at in requested.items():
+          self._pages[project] = max(at, self._pages.get(project, at))
 
   async def run(self, interval: float = FLUSH_INTERVAL_SECONDS) -> None:
     """Flush periodically until cancelled, then a last time.
@@ -144,6 +157,15 @@ async def _write(
       sa.update(DistributionFile)
       .where(DistributionFile.id == file_id, sa.or_(DistributionFile.last_download_at.is_(None), DistributionFile.last_download_at < at))
       .values(last_download_at=at)
+    )
+
+
+async def _write_requests(session: AsyncSession, requested: dict[str, dt.datetime]) -> None:
+  for project, at in requested.items():
+    await session.execute(
+      sa.update(UpstreamProject)
+      .where(UpstreamProject.normalized_name == project, sa.or_(UpstreamProject.last_requested_at.is_(None), UpstreamProject.last_requested_at < at))
+      .values(last_requested_at=at)
     )
 
 

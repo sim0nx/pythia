@@ -10,6 +10,7 @@ from backend import __version__
 from backend.api import cache_files, files, health, problems, simple, spa, upload
 from backend.api import v1 as api_v1
 from backend.api.audit_middleware import AuditMiddleware
+from backend.api.compression import CompressionMiddleware
 from backend.api.hardening import RequestSizeLimitMiddleware, SecurityHeadersMiddleware
 from backend.api.proxy import ProxyHeadersMiddleware
 from backend.auth.oidc import OidcClient
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
   problems.install(app)
   # innermost: records state-changing API requests after the response, with the principal the handlers resolved
   app.add_middleware(AuditMiddleware, database_getter=lambda: app.state.database)
+  app.add_middleware(CompressionMiddleware)  # D76; inside the security headers, which then also cover compressed answers
   # added last = outermost: limits apply before anything reads the body, headers cover every response
   app.add_middleware(RequestSizeLimitMiddleware, settings_getter=lambda: app.state.settings)
   app.add_middleware(SecurityHeadersMiddleware)

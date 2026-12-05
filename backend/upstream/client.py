@@ -3,6 +3,7 @@
 Credentials are sent only to the index's own origin (files usually live on another host, e.g. files.pythonhosted.org).
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import urllib.parse
@@ -115,7 +116,8 @@ class UpstreamClient:
     if len(response.content) > MAX_PAGE_BYTES:
       raise UpstreamUnavailableError('upstream page too large')
     try:
-      page = pages.parse(response.content, response.headers.get('content-type', ''), str(response.url), name)
+      # pages of big projects are megabytes of JSON: parsed off the event loop, which serves everyone else meanwhile
+      page = await asyncio.to_thread(pages.parse, response.content, response.headers.get('content-type', ''), str(response.url), name)
     except pages.PageError as exc:
       raise UpstreamUnavailableError(f'unparsable upstream page: {exc}') from exc
     return PageResult('ok', page=page, etag=response.headers.get('etag'))

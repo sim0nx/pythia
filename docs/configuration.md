@@ -54,6 +54,7 @@ SQLite suits a single host with moderate traffic. Use PostgreSQL for several hos
 | `trusted_proxies` | `127.0.0.1` | Addresses or networks whose `X-Forwarded-*` headers are trusted |
 | `trust_unix_socket` | `true` | Connections over the Unix socket come from the proxy |
 | `public_files_url` | none | Proxy-served files, see [reverse proxy](install/reverse-proxy.md#proxy-served-files-optional) |
+| `workers` | `4` | granian worker processes started by `scripts/serve.sh` and the container; a `--workers` argument wins |
 | `debug` | `false` | Exposes the OpenAPI documentation at `/api/docs`; never in production |
 
 ### index

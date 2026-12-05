@@ -74,7 +74,7 @@ async def json_page(client: httpx2.AsyncClient, path: str, **headers: str) -> di
   response = await client.get(path, headers={'Accept': JSON_V1} | headers)
   assert response.status_code == 200, response.text
   assert response.headers['content-type'] == JSON_V1
-  assert response.headers['vary'] == 'Accept'
+  assert 'Accept' in [item.strip() for item in response.headers['vary'].split(',')]  # plus Accept-Encoding when compressed (D76)
   return response.json()
 
 

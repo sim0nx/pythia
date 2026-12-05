@@ -19,7 +19,7 @@ class SimpleFile:
     url: Download URL.
     sha256: SHA-256 hex digest.
     size: Size in bytes (unknown for some upstream files).
-    upload_time: Upload time (UTC).
+    upload_time: Upload time (UTC), or already as text in the API's format (stored upstream pages).
     requires_python: Requires-Python, if any.
     metadata_sha256: SHA-256 of the core metadata file, if one is served.
     yanked: False, True (no reason) or the reason.
@@ -32,7 +32,7 @@ class SimpleFile:
   url: str
   sha256: str
   size: int | None
-  upload_time: dt.datetime | None
+  upload_time: dt.datetime | str | None
   requires_python: str | None
   metadata_sha256: str | None
   yanked: bool | str
@@ -60,8 +60,8 @@ class SimpleProject:
   files: list[SimpleFile]
 
 
-def _upload_time(value: dt.datetime) -> str:
-  return value.astimezone(dt.UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+def _upload_time(value: dt.datetime | str) -> str:
+  return value if isinstance(value, str) else value.astimezone(dt.UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
 
 def _page(title: str, head: str, body: str) -> str:

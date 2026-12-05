@@ -33,11 +33,11 @@ RuntimeDirectory=pythia
 # the socket (mode 0660) belongs to the group pythia
 RuntimeDirectoryMode=0750
 
-# serve.sh migrates the database (alembic upgrade head), then starts granian; a failed migration stops the start
+# serve.sh migrates the database (alembic upgrade head), then starts granian with server.workers processes (default 4);
+# a failed migration stops the start
 ExecStart=/opt/pythia/scripts/serve.sh \
           --uds /run/pythia/socket \
-          --uds-permissions 0660 \
-          --workers 4
+          --uds-permissions 0660
 ExecReload=/bin/kill -HUP ${MAINPID}
 # the first start may migrate a large database
 TimeoutStartSec=300

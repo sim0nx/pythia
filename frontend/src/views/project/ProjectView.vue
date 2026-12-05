@@ -9,8 +9,10 @@ import type { Project, ProjectMember, Release } from '@/api/types'
 import EmptyState from '@/components/EmptyState.vue'
 import TerminalSnippet from '@/components/TerminalSnippet.vue'
 import { useFormat } from '@/composables/format'
+import { withoutExternalImages } from '@/composables/project'
 import { useAuthStore } from '@/stores/auth'
 import { useInstanceStore } from '@/stores/instance'
+import ProjectDependencies from '@/views/project/ProjectDependencies.vue'
 import ProjectFiles from '@/views/project/ProjectFiles.vue'
 import ProjectManage from '@/views/project/ProjectManage.vue'
 import ProjectSidebar from '@/views/project/ProjectSidebar.vue'
@@ -33,7 +35,7 @@ const missing = ref('')
 const error = ref('')
 const loading = ref(false)
 
-const TABS = ['description', 'history', 'files', 'stats', 'manage'] as const
+const TABS = ['description', 'history', 'files', 'dependencies', 'stats', 'manage'] as const
 type Tab = (typeof TABS)[number]
 const tab = computed<Tab>({
   get: () => ((TABS as readonly string[]).includes(String(route.query.tab)) ? (route.query.tab as Tab) : 'description'),
@@ -42,6 +44,11 @@ const tab = computed<Tab>({
 
 const latest = computed(() => project.value?.releases.find((item) => !item.yanked) ?? project.value?.releases[0] ?? null)
 const shownVersion = computed(() => props.version ?? latest.value?.version ?? null)
+// images from other sites only with the admin setting (D36)
+const readmeHtml = computed(() => {
+  const html = release.value?.readme_html ?? ''
+  return instance.instance?.allow_external_images === true ? html : withoutExternalImages(html, window.location.origin)
+})
 const isLatest = computed(() => !props.version || props.version === latest.value?.version)
 const canManage = computed(() => (project.value?.my_actions.length ?? 0) > 0)
 const install = computed(() => {
@@ -135,6 +142,7 @@ function onDeleted(): void {
           <v-tab value="description">{{ t('project.tabs.description') }}</v-tab>
           <v-tab value="history">{{ t('project.tabs.history') }}</v-tab>
           <v-tab value="files">{{ t('project.tabs.files') }}</v-tab>
+          <v-tab v-if="shownVersion" value="dependencies">{{ t('project.tabs.dependencies') }}</v-tab>
           <v-tab v-if="auth.loggedIn" value="stats">{{ t('project.tabs.stats') }}</v-tab>
           <v-tab v-if="canManage" value="manage">{{ t('project.tabs.manage') }}</v-tab>
         </v-tabs>
@@ -143,7 +151,7 @@ function onDeleted(): void {
           <v-window-item value="description">
             <!-- rendered and sanitized by readme_renderer at upload (D35) -->
             <!-- eslint-disable-next-line vue/no-v-html -->
-            <article v-if="release?.readme_html" class="readme" v-html="release.readme_html" />
+            <article v-if="readmeHtml" class="readme" v-html="readmeHtml" />
             <p v-else class="text-medium-emphasis">{{ t('project.noReadme') }}</p>
           </v-window-item>
 
@@ -171,6 +179,10 @@ function onDeleted(): void {
             <project-files :files="release?.files ?? []" />
           </v-window-item>
 
+          <v-window-item v-if="shownVersion" value="dependencies">
+            <project-dependencies :project="project.normalized_name" :version="shownVersion" />
+          </v-window-item>
+
           <v-window-item v-if="auth.loggedIn" value="stats">
             <project-statistics :project="project.normalized_name" />
           </v-window-item>
@@ -194,6 +206,10 @@ function onDeleted(): void {
 }
 .readme :deep(img) {
   max-width: 100%;
+}
+.readme :deep(.readme-image-alt) {
+  font-style: italic;
+  opacity: 0.7;
 }
 .readme :deep(pre) {
   padding: 12px 14px;

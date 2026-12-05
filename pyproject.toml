@@ -24,6 +24,7 @@ dependencies = [
   "pyotp~=2.12",
   "webauthn~=3.0",
   "readme-renderer[md]~=46.0",
+  "zstandard~=0.26",
 ]
 
 [project.scripts]

@@ -43,7 +43,8 @@ jobs:
         with:
           python-version: '3.13'
 
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv publishes no moving major tag (only immutable vX.Y.Z releases)
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 

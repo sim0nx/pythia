@@ -12,9 +12,43 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job runs hooks of .pre-commit-config.yaml (the same checks as locally), split so they run in parallel and a
+# failure names its area. A hook not listed in a job runs in "Repository hygiene", so a new hook is never left out.
+env:
+  PYTHON_HOOKS: local-ruff-check local-ruff-format local-pydoclint local-ty uv-lock
+  FRONTEND_HOOKS: frontend-type-check frontend-eslint frontend-prettier frontend-test
+  BUILD_HOOKS: frontend-api-types frontend-build
+
 jobs:
-  checks:
-    name: Lint, type-check, test, build
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: File checks
+        run: |
+          skip=()
+          for hook in $PYTHON_HOOKS $FRONTEND_HOOKS $BUILD_HOOKS local-pytest; do skip+=(--skip "$hook"); done
+          uv run prek run --all-files --show-diff-on-failure "${skip[@]}"
+
+  python-lint:
+    name: Python lint and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: ruff, pydoclint, ty, uv.lock
+        run: uv run prek run --all-files --show-diff-on-failure $PYTHON_HOOKS
+
+  python-tests:
+    name: Python tests (SQLite and PostgreSQL)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -32,42 +66,53 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      # the pytest hook runs every database test on SQLite and on this PostgreSQL (throwaway CI credentials)
+      # every database test runs on SQLite and on this PostgreSQL (throwaway CI credentials)
       PYTHIA_TEST_DATABASE_URL: postgresql://pythia:pythia@localhost:5432/pythia_test
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: pytest
+        run: uv run prek run --all-files local-pytest
 
-      - uses: actions/setup-python@v7
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
         with:
-          python-version: '3.13'
-
-      - name: Install uv (latest)
-        run: python -m pip install --upgrade uv
-
-      - name: Install Python dependencies
-        run: uv sync --locked
-
-      - name: Cache Node
-        id: node-cache
-        uses: actions/cache@v6
-        with:
-          path: frontend/node_venv
-          key: node-${{ runner.os }}-${{ hashFiles('frontend/.node-version') }}
-
-      - name: Install Node
-        if: steps.node-cache.outputs.cache-hit != 'true'
-        run: frontend/scripts/setup-node.sh
-
-      - name: Install frontend dependencies
-        run: frontend/scripts/npm.sh ci
-
-      # Same hooks as locally (.pre-commit-config.yaml): ruff, pydoclint, ty, pytest, uv.lock, vue-tsc, eslint,
-      # prettier, API types, vitest, and the committed frontend/dist rebuild check.
-      - name: Run all checks
-        run: uv run prek run --all-files --show-diff-on-failure
-
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       # the real server (scripts/serve.sh) and the locked uv against a fake upstream; opt-in, so not part of the hooks
-      - name: End-to-end tests
+      - name: pytest -m e2e
         run: uv run pytest -q -m e2e
+
+  frontend:
+    name: Frontend lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: vue-tsc, eslint, prettier, vitest
+        run: uv run prek run --all-files --show-diff-on-failure $FRONTEND_HOOKS
+
+  frontend-build:
+    name: API types and committed build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: API types up to date, frontend/dist matches a fresh build
+        run: uv run prek run --all-files --show-diff-on-failure $BUILD_HOOKS

@@ -49,6 +49,7 @@ class UpstreamFile(UUIDPrimaryKeyMixin, Base):
     url: Upstream download URL.
     upload_time: Upload time announced by upstream.
     metadata_sha256: SHA-256 of the core metadata file, if upstream serves one.
+    has_metadata: Upstream serves a core metadata file (also without a hash).
     provenance_url: Upstream provenance document (PEP 740), if any.
     cached_at: When the file was stored locally; None = not yet.
     cached_size: Size of the stored file.
@@ -73,6 +74,7 @@ class UpstreamFile(UUIDPrimaryKeyMixin, Base):
   url: orm.Mapped[str] = orm.mapped_column(sa.String(2000))
   upload_time: orm.Mapped[dt.datetime | None]
   metadata_sha256: orm.Mapped[str | None] = orm.mapped_column(sa.String(64))
+  has_metadata: orm.Mapped[bool] = orm.mapped_column(default=False, server_default=sa.false())
   provenance_url: orm.Mapped[str | None] = orm.mapped_column(sa.String(2000))
   cached_at: orm.Mapped[dt.datetime | None]
   cached_size: orm.Mapped[int | None] = orm.mapped_column(sa.BigInteger)

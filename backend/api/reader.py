@@ -6,7 +6,7 @@ import fastapi
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
-from backend.auth.principal import Principal, authenticate
+from backend.auth.principal import Principal, authenticate, get_principal
 from backend.db.engine import DbSession
 from backend.settings import ReadMode
 
@@ -25,12 +25,14 @@ async def index_reader(request: fastapi.Request, session: DbSession) -> Principa
     The principal, or None in public mode.
 
   Raises:
-    Problem: 401 with a Basic challenge when credentials are missing or invalid in `authenticated` mode.
+    Problem: 401 with a Basic challenge when credentials are missing or invalid in `authenticated` mode, 403 for a
+      restricted session (password change or second-factor enrolment pending).
   """
   if app_state.settings(request).index.read_mode == ReadMode.PUBLIC:
     return None
   try:
-    return await authenticate(request, session)
+    # a session that must first change its password or enrol a second factor reads nothing either
+    return get_principal(await authenticate(request, session))
   except Problem as exc:
     if exc.status == 401:
       exc.headers = {**exc.headers, **WWW_AUTHENTICATE}
@@ -43,8 +45,8 @@ IndexReader = Annotated[Principal | None, fastapi.Depends(index_reader)]
 async def index_viewer(request: fastapi.Request, session: DbSession) -> Principal | None:
   """Dependency for project views of the REST API: like `index_reader`, but identifies callers in public mode too.
 
-  Callers who send credentials are identified so responses can say what they may do; invalid credentials count as
-  anonymous.
+  Callers who send credentials are identified so responses can say what they may do; invalid credentials and restricted
+  sessions count as anonymous.
 
   Args:
     request: The current request.
@@ -56,9 +58,9 @@ async def index_viewer(request: fastapi.Request, session: DbSession) -> Principa
   if app_state.settings(request).index.read_mode != ReadMode.PUBLIC:
     return await index_reader(request, session)
   try:
-    return await authenticate(request, session)
+    return get_principal(await authenticate(request, session))
   except Problem:
-    return None
+    return None  # invalid credentials or a restricted session: anonymous
 
 
 IndexViewer = Annotated[Principal | None, fastapi.Depends(index_viewer)]

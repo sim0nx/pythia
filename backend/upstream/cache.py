@@ -66,6 +66,7 @@ def _file_values(entry: dict[str, Any]) -> dict[str, Any]:
     'version': current['version'],
     'upload_time': pages.upload_time(current['upload_time']),
     'metadata_sha256': current['metadata_sha256'],
+    'has_metadata': bool(current['has_metadata']) or current['metadata_sha256'] is not None,
     'provenance_url': current['provenance'],
     'yanked': current['yanked'] is not False,
     'yanked_reason': current['yanked'][:1000] if isinstance(current['yanked'], str) and current['yanked'] else None,

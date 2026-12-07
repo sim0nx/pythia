@@ -249,7 +249,8 @@ async def cached_file(
   key = f'{sha256[:2]}/{sha256}/{base}{suffix}'
   if suffix:
     if not await asyncio.to_thread(storage.exists, key):
-      if suffix == PROVENANCE_SUFFIX and row.provenance_url is None:
+      # only what upstream lists: asking it for a document it does not have would answer 502 instead of 404
+      if (suffix == PROVENANCE_SUFFIX and row.provenance_url is None) or (suffix == METADATA_SUFFIX and not row.has_metadata):
         raise Problem(404, 'File not found')
       # a pooled connection must never wait for upstream: the pool is small and every other request needs it too
       await session.commit()

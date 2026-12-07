@@ -345,6 +345,15 @@ async def test_metadata_and_provenance(client: httpx2.AsyncClient, upstream: Fak
   assert (await client.get(entry['url'].replace('attested-1.0', 'other-1.0'))).status_code == 404
 
 
+async def test_metadata_not_listed_upstream_is_not_asked_for(client: httpx2.AsyncClient, upstream: FakeUpstream) -> None:
+  upstream.add('plain', FakeFile('plain-1.0-py3-none-any.whl', b'w', OLD))
+  entry = (await page(client, 'plain'))['files'][0]
+  assert 'core-metadata' not in entry or entry['core-metadata'] is False
+
+  assert (await client.get(entry['url'] + '.metadata')).status_code == 404  # was 502 after asking upstream
+  assert not [request for request in upstream.requests if str(request.url).endswith('.metadata')]
+
+
 async def test_a_client_leaving_does_not_stop_the_download(
   app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession
 ) -> None:

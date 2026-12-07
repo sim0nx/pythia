@@ -76,7 +76,9 @@ installers and uploads, `Authorization: Bearer` for the REST API. A key never ha
 be narrowed:
 
 - to some of its owner's global permissions;
-- to a list of projects (also projects not created yet) for uploads;
+- to a list of projects (also projects not created yet): such a key acts on these projects only and keeps no global
+  permission except `project.create` and `project.upload_any`, which then apply to its projects only (an admin's
+  project-limited key cannot manage users or settings);
 - by an expiry date (`api_keys.allow_non_expiring`, `api_keys.max_lifetime_days`).
 
 Users create their own keys under Profile. **Service accounts** are non-personal accounts for CI and other machines:

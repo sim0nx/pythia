@@ -2,11 +2,13 @@
 
 import io
 import pathlib
+import tarfile
 
 import pytest
 
-from backend.index import names, readme
+from backend.index import distributions, names, readme
 from backend.storage.filesystem import FileSystemStorage
+from tests.dists import core_metadata
 
 
 @pytest.mark.parametrize(('name', 'normalized'), [('Foo.Bar_baz', 'foo-bar-baz'), ('a--b', 'a-b'), ('X', 'x')])
@@ -61,3 +63,26 @@ def test_storage_write_and_delete(tmp_path: pathlib.Path) -> None:
 def test_storage_refuses_unsafe_keys(tmp_path: pathlib.Path, key: str) -> None:
   with pytest.raises(ValueError, match='unsafe storage key'):
     FileSystemStorage(tmp_path).path(key)
+
+
+def _sdist_with_padding(padding: int) -> bytes:
+  # a member of zeros (compresses about 1000:1) stored before PKG-INFO, as a gzip bomb would be
+  metadata = core_metadata('demo', '1.0').encode()
+  buffer = io.BytesIO()
+  with tarfile.open(fileobj=buffer, mode='w:gz', compresslevel=1) as archive:
+    info = tarfile.TarInfo('demo-1.0/padding')
+    info.size = padding
+    archive.addfile(info, io.BytesIO(bytes(padding)))
+    info = tarfile.TarInfo('demo-1.0/PKG-INFO')
+    info.size = len(metadata)
+    archive.addfile(info, io.BytesIO(metadata))
+  return buffer.getvalue()
+
+
+def test_sdist_scan_is_bounded_by_its_compressed_size(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(distributions, 'MIN_SDIST_SCAN_BYTES', 1024 * 1024)
+  # 4 MiB of content before PKG-INFO, but a compressed file of a few KiB: refused before the padding is decompressed
+  with pytest.raises(distributions.InvalidDistributionError, match='within the first 1 MiB'):
+    distributions.inspect(io.BytesIO(_sdist_with_padding(4 * 1024 * 1024)), 'demo-1.0.tar.gz')
+  # within the bound it is found
+  assert distributions.inspect(io.BytesIO(_sdist_with_padding(512 * 1024)), 'demo-1.0.tar.gz').name == 'demo'

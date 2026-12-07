@@ -16,8 +16,11 @@ from backend.db.models import PackageType
 from backend.index import names
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
-# sdists are gzip streams: scanning for PKG-INFO decompresses what lies before it, so bound the work
+# sdists are gzip streams: reaching PKG-INFO means decompressing everything stored before it, so the scan is bounded
+# by a multiple of the compressed size (source compresses far less; a gzip bomb far more), at least / at most a fixed size
 MAX_SDIST_MEMBERS = 100_000
+SDIST_SCAN_RATIO = 20
+MIN_SDIST_SCAN_BYTES = 512 * 1024 * 1024
 MAX_SDIST_SCAN_BYTES = 8 * 1024 * 1024 * 1024
 
 
@@ -94,13 +97,19 @@ def _wheel_metadata(source: BinaryIO, name: str, version: Version) -> bytes:
     raise InvalidDistributionError(f'Invalid wheel: {exc}') from exc
 
 
+def _scan_limit(source: BinaryIO) -> int:
+  compressed = source.seek(0, 2)
+  return min(max(compressed * SDIST_SCAN_RATIO, MIN_SDIST_SCAN_BYTES), MAX_SDIST_SCAN_BYTES)
+
+
 def _sdist_metadata(source: BinaryIO, filename: str) -> bytes:
   expected = filename.removesuffix('.tar.gz') + '/PKG-INFO'
   try:
+    limit = _scan_limit(source)
     source.seek(0)
     with tarfile.open(fileobj=source, mode='r:gz') as archive:
       for count, member in enumerate(archive):
-        if count >= MAX_SDIST_MEMBERS or archive.offset > MAX_SDIST_SCAN_BYTES:
+        if count >= MAX_SDIST_MEMBERS:
           break
         if member.name.removeprefix('./') == expected:
           if not member.isfile() or member.size > MAX_METADATA_BYTES:
@@ -109,6 +118,9 @@ def _sdist_metadata(source: BinaryIO, filename: str) -> bytes:
           if extracted is None:
             raise InvalidDistributionError('Invalid PKG-INFO in sdist')
           return extracted.read()
+        # checked before tarfile moves on: moving past a member decompresses its data, however large it claims to be
+        if member.offset_data + member.size > limit:
+          raise InvalidDistributionError(f'Sdist has no {expected} within the first {limit // (1024 * 1024)} MiB of its content')
   except (tarfile.TarError, OSError, EOFError) as exc:
     raise InvalidDistributionError(f'Invalid sdist: {exc}') from exc
   raise InvalidDistributionError(f'Sdist has no {expected}')

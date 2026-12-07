@@ -52,7 +52,8 @@ class KeyCreate(Strict):
     name: Label.
     expires_in_days: Lifetime; omit for a key that never expires (if allowed).
     permissions: Narrows the owner's global permissions; omit for all of them.
-    projects: Limits the key to these projects (also not yet existing ones); omit for no limit.
+    projects: Limits the key to these projects (also not yet existing ones; global rights other than project.create /
+      project.upload_any are dropped); omit for no limit.
   """
 
   name: KeyName
@@ -67,7 +68,8 @@ class ServiceKeyCreate(Strict):
   Attributes:
     name: Label.
     expires_in_days: Lifetime; omit for a key that never expires (if allowed).
-    projects: Limits the key to these projects (also not yet existing ones); omit for no limit.
+    projects: Limits the key to these projects (also not yet existing ones; global rights other than project.create /
+      project.upload_any are dropped); omit for no limit.
   """
 
   name: KeyName

@@ -237,6 +237,23 @@ async def test_key_scope_limits_management(client: httpx2.AsyncClient, team: Tea
   assert (await client.get('/api/v1/projects/demo', headers=bearer(scoped))).json()['my_actions'] == []
 
 
+async def test_project_limited_key_drops_global_rights(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  # D86: of the global rights only project.create / project.upload_any remain, bound to the key's projects
+  admin = await make_user(db, 'root@example.org', BuiltinRole.ADMIN)
+  scoped = await make_key(db, admin, projects=['new-pkg'])
+  unlimited = await make_key(db, admin)
+
+  for path in ('/api/v1/users', '/api/v1/roles', '/api/v1/settings/upstream', '/api/v1/audit'):
+    assert (await client.get(path, headers=bearer(scoped))).status_code == 403, path
+    assert (await client.get(path, headers=bearer(unlimited))).status_code == 200, path
+  grant = {'role': 'owner', 'user_id': str(admin.id), 'all_projects': True}
+  assert (await client.post('/api/v1/projects/-/grant', json=grant, headers=bearer(scoped))).status_code == 403
+
+  # creating and uploading within the limit still works, outside it not
+  assert (await upload(client, scoped, wheel('new-pkg', '1.0'))).status_code == 200
+  assert (await upload(client, scoped, wheel('other-pkg', '1.0'))).status_code == 403
+
+
 async def test_key_scope_is_validated_and_listed(client: httpx2.AsyncClient, db: AsyncSession) -> None:
   await make_user(db, 'keys@example.org', BuiltinRole.PUBLISHER)
   token = (await logged_in(client, 'keys@example.org'))['csrf_token']

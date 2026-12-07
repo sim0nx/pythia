@@ -446,7 +446,8 @@ export default {
       allPermissions: 'all of mine',
       projects: 'Projects',
       limitProjects: 'Only selected projects',
-      projectsHint: 'Uploads are allowed only to these projects (and only while the owner may upload there). Press Enter after each name.',
+      projectsHint:
+        'The key acts on these projects only (and only while the owner may act there); apart from creating and uploading to them it keeps no global rights. Press Enter after each name.',
       allProjects: 'all',
       status: { active: 'active', revoked: 'revoked', expired: 'expired' },
     },

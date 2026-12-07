@@ -204,6 +204,23 @@ async def test_authenticated_read_mode(app: fastapi.FastAPI, client: httpx2.Asyn
   assert published
 
 
+async def test_restricted_callers_do_not_read_in_authenticated_mode(
+  app: fastapi.FastAPI, client: httpx2.AsyncClient, settings: Settings, published: str, db: AsyncSession
+) -> None:
+  user = await make_user(db, 'pending@example.org', BuiltinRole.USER)
+  key = await make_key(db, user)
+  user.must_change_password = True  # e.g. the one-time password of `pythia create-admin`
+  await db.commit()
+
+  # public mode: anyone reads anyway
+  assert (await client.get('/simple/demo-pkg/', headers=basic(key))).status_code == 200
+  app.state.settings = settings.model_copy(update={'index': IndexSettings(read_mode=ReadMode.AUTHENTICATED)})
+  refused = await client.get('/simple/demo-pkg/', headers=basic(key))
+  assert refused.status_code == 403
+  assert refused.json()['restriction'] == 'password_change'
+  assert published
+
+
 # --- /packages/<filename> (file URLs of other index servers) ---------------------------------------------------------
 
 

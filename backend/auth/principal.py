@@ -205,6 +205,10 @@ def check_origin(request: fastapi.Request) -> None:
   _check_origin(request, app_state.settings(request))
 
 
+# global permissions a project-limited API key keeps (D86)
+PROJECT_LIMITED_KEY_PERMISSIONS = frozenset({GlobalPermission.PROJECT_CREATE, GlobalPermission.PROJECT_UPLOAD_ANY})
+
+
 def credential_token(request: fastapi.Request) -> str | None:
   """API key from `Authorization: Bearer <key>` or HTTP Basic with the key as password.
 
@@ -270,6 +274,10 @@ async def _authenticate_api_key(request: fastapi.Request, session: DbSession, to
     owner_permissions &= expand({GlobalPermission(value) for value in key.permissions})
     if GlobalPermission.ADMIN not in key.permissions:
       owner_permissions -= {GlobalPermission.ADMIN}
+  if key.projects is not None:
+    # a key limited to projects acts on those projects only: of the global rights it keeps just the ones that are
+    # themselves bound to its projects (creating and uploading, checked with `covers`)
+    owner_permissions &= PROJECT_LIMITED_KEY_PERMISSIONS
   if key.last_used_at is None or now - key.last_used_at >= sessions.TOUCH_INTERVAL:
     key.last_used_at = now
     key.last_used_ip = sessions.client_ip(request)

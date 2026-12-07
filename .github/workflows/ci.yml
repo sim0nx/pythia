@@ -12,63 +12,94 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The tools run directly (prek is for local runs); the jobs run in parallel and a failure names its area.
 jobs:
-  checks:
-    name: Lint, type-check, test, build
+  python-lint:
+    name: Python lint and types
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: pythia
-          POSTGRES_PASSWORD: pythia
-          POSTGRES_DB: pythia_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U pythia -d pythia_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      # the pytest hook runs every database test on SQLite and on this PostgreSQL (throwaway CI credentials)
-      PYTHIA_TEST_DATABASE_URL: postgresql://pythia:pythia@localhost:5432/pythia_test
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Whitespace and conflict markers
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD -- . ':!frontend/dist' ':!frontend/src/api/schema.d.ts'
+      - name: ruff check
+        run: uv run ruff check
+      - name: ruff format
+        run: uv run ruff format --check
+      - name: pydoclint
+        run: uv run pydoclint backend
+      - name: ty
+        run: uv run ty check
+      - name: uv.lock up to date
+        run: uv lock --check
 
-      - uses: actions/setup-python@v7
+  python-tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
         with:
-          python-version: '3.13'
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # SQLite only; PostgreSQL runs locally with PYTHIA_TEST_DATABASE_URL
+      - name: pytest
+        run: uv run pytest --durations=10
 
-      - uses: astral-sh/setup-uv@v10
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
         with:
-          enable-cache: true
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # the real server (scripts/serve.sh) and the locked uv against a fake upstream
+      - name: pytest -m e2e
+        run: uv run pytest -m e2e
 
-      - name: Install Python dependencies
-        run: uv sync --locked
-
-      - name: Cache Node
-        id: node-cache
-        uses: actions/cache@v6
+  frontend:
+    name: Frontend lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
         with:
-          path: frontend/node_venv
-          key: node-${{ runner.os }}-${{ hashFiles('frontend/.node-version') }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: vue-tsc
+        run: frontend/scripts/npm.sh run type-check
+      - name: eslint
+        run: frontend/scripts/npm.sh run lint
+      - name: prettier
+        run: frontend/scripts/npm.sh run format:check
+      - name: vitest
+        run: frontend/scripts/npm.sh run test
 
-      - name: Install Node
-        if: steps.node-cache.outputs.cache-hit != 'true'
-        run: frontend/scripts/setup-node.sh
-
-      - name: Install frontend dependencies
-        run: frontend/scripts/npm.sh ci
-
-      # Same hooks as locally (.pre-commit-config.yaml): ruff, pydoclint, ty, pytest, uv.lock, vue-tsc, eslint,
-      # prettier, API types, vitest, and the committed frontend/dist rebuild check.
-      - name: Run all checks
-        run: uv run prek run --all-files --show-diff-on-failure
-
-      # the real server (scripts/serve.sh) and the locked uv against a fake upstream; opt-in, so not part of the hooks
-      - name: End-to-end tests
-        run: uv run pytest -q -m e2e
+  frontend-build:
+    name: API types and committed build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: API types up to date
+        run: frontend/scripts/npm.sh run api:check
+      - name: Build
+        run: frontend/scripts/npm.sh run build
+      # frontend/dist is committed (D17) and must match a fresh build
+      - name: frontend/dist matches the build
+        run: |
+          git diff --stat --exit-code -- frontend/dist
+          untracked=$(git ls-files --others --exclude-standard frontend/dist)
+          if [ -n "$untracked" ]; then echo "not committed:"; echo "$untracked"; exit 1; fi

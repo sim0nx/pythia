@@ -16,6 +16,7 @@
 #   0 3 * * *     cd /srv/pythia && docker compose run --rm -T app pythia prune
 #   30 3 * * *    cd /srv/pythia && docker compose run --rm -T app pythia retention
 #   0 4 * * *     cd /srv/pythia && docker compose run --rm -T app pythia cache evict
+#   */10 * * * *  cd /srv/pythia && docker compose run --rm -T app pythia cache analyse
 #   15 */4 * * *  cd /srv/pythia && docker compose run --rm -T app pythia osv refresh
 #
 # or with systemd timers: deploy/systemd/pythia-*.timer, with each service's ExecStart replaced by

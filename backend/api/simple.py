@@ -5,6 +5,7 @@ files made against an index that ran at the same address before), redirected to 
 lists it.
 """
 
+import re
 import urllib.parse
 
 import fastapi
@@ -21,7 +22,6 @@ from backend.index import simple as render
 from backend.services import projects as project_service
 from backend.upstream import cache as upstream_cache
 from backend.upstream import config as upstream_config
-from backend.upstream import pages
 from backend.upstream.cache import PageView
 from backend.upstream.client import UpstreamUnavailableError
 
@@ -45,8 +45,13 @@ def _response(body: str, content_type: str, headers: dict[str, str] | None = Non
   return fastapi.Response(body, media_type=media_type, headers={'Vary': 'Accept', 'Cache-Control': 'max-age=0, must-revalidate'} | (headers or {}))
 
 
-def _cache_url(sha256: str, filename: str) -> str:
-  return f'{CACHE_PREFIX}/{sha256[:2]}/{sha256}/{urllib.parse.quote(filename)}'
+# distribution filenames rarely need quoting; quote() is the slow part of a page with thousands of files
+_URL_SAFE = re.compile(r'^[A-Za-z0-9._~-]+$')
+
+
+def _cache_url(project: str, sha256: str, filename: str) -> str:
+  name = filename if _URL_SAFE.match(filename) is not None else urllib.parse.quote(filename)
+  return f'{CACHE_PREFIX}/{project}/{sha256[:2]}/{sha256}/{name}'
 
 
 async def _upstream_view(request: fastapi.Request, session: DbSession, name: str) -> tuple[PageView, bool]:
@@ -75,6 +80,7 @@ async def _upstream_view(request: fastapi.Request, session: DbSession, name: str
     result = await upstream_cache.lookup(session, app_state.upstream(request), config, name)
   except UpstreamUnavailableError as exc:
     raise Problem(503, 'Upstream unavailable', 'the upstream index cannot be reached and no copy of this page is stored') from exc
+  app_state.downloads(request).page_requested(name)  # last request (written by the statistics flush, no write here)
   if not result.found or result.row is None:
     raise Problem(404, 'Project not found')
   return await upstream_cache.page_view(session, result.row, policy), result.stale
@@ -87,14 +93,14 @@ async def _upstream_detail(request: fastapi.Request, session: DbSession, name: s
   for item in view.files:
     entry = item.entry
     sha256 = entry['hashes']['sha256']
-    url = _cache_url(sha256, entry['filename'])
+    url = _cache_url(view.name, sha256, entry['filename'])
     entries.append(
       render.SimpleFile(
         filename=entry['filename'],
         url=url,
         sha256=sha256,
         size=entry['size'],
-        upload_time=pages.upload_time(entry['upload_time']),
+        upload_time=entry['upload_time'],
         requires_python=entry['requires_python'],
         metadata_sha256=entry['metadata_sha256'],
         has_metadata=entry['has_metadata'],
@@ -230,7 +236,7 @@ async def legacy_file(path: str, request: fastapi.Request, session: DbSession, _
   row = await project_service.find_project(session, project)
   if row is None:
     view, _stale = await _upstream_view(request, session, project)
-    url = next((_cache_url(item.entry['hashes']['sha256'], filename) for item in view.files if item.entry['filename'] == filename), None)
+    url = next((_cache_url(view.name, item.entry['hashes']['sha256'], filename) for item in view.files if item.entry['filename'] == filename), None)
   elif row.status != ProjectStatus.QUARANTINED:
     releases = await project_service.releases_of(session, row)
     files = await project_service.files_of(session, [release.id for release in releases])

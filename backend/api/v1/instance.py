@@ -53,12 +53,15 @@ class Instance(pydantic.BaseModel):
     index_url: Simple API root for installers (from `server.public_url`, else the request).
     upload_url: Upload endpoint for uv and twine.
     read_mode: public or authenticated.
+    allow_external_images: README images from other sites are shown (D36); the web UI enforces it itself as well,
+      because the CSP of the backend's index.html is not there when the UI is served elsewhere (Vite dev server).
   """
 
   version: str
   index_url: str
   upload_url: str
   read_mode: ReadMode
+  allow_external_images: bool
 
 
 @router.get('/instance')
@@ -73,7 +76,14 @@ async def instance(request: fastapi.Request) -> Instance:
   """
   settings = app_state.settings(request)
   base = (settings.server.public_url or str(request.base_url)).rstrip('/')
-  return Instance(version=__version__, index_url=f'{base}/simple/', upload_url=f'{base}/legacy/', read_mode=settings.index.read_mode)
+  options = await ui_options(app_state.settings_cache(request))
+  return Instance(
+    version=__version__,
+    index_url=f'{base}/simple/',
+    upload_url=f'{base}/legacy/',
+    read_mode=settings.index.read_mode,
+    allow_external_images=options.allow_external_images,
+  )
 
 
 @router.get('/settings/ui')

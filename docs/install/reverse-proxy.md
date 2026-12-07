@@ -25,6 +25,9 @@ They connect to the Unix socket of the [host installation](host.md) (`/run/pythi
 - **Stream responses.** Files from upstream that are not cached yet are passed to the client while pythia fetches
   them; the samples turn response buffering off.
 - **Set HSTS.** pythia sends every other security header itself (CSP with a nonce, `X-Content-Type-Options`, ...).
+- **Leave compression to pythia.** Project pages, API answers and the web UI are compressed by pythia itself (zstd
+  when the client asks for it, as uv does; else gzip, as for pip). Proxies keep such answers as they are (they never
+  compress an answer twice), so no proxy setting is needed for them.
 
 Set `server.public_url` to the external URL (e.g. `https://pypi.example.org`); pythia uses it in the instructions
 it shows and, unless `server.allowed_origins` is set, as the only origin allowed to send state-changing browser
@@ -45,3 +48,19 @@ and the public read mode: the proxy serves these files without any check. The lo
 - hidden files and folders (the `.tmp` folder of partial writes) are never served;
 - the proxy user needs read access: it is in the group `pythia`, the service runs with `UMask=0027` and stored files
   are created mode 0644.
+
+### Compression of proxy-served files
+
+Files the proxy serves itself bypass pythia, and with them its compression. Distribution files (wheels, sdists) are
+archives already: compressing them again costs CPU and saves nothing. The small text files next to them are worth
+compressing: core metadata (`<file>.metadata`, read by uv and pip while resolving) and provenance (`<file>.provenance`,
+JSON). The samples' files location compresses exactly these two:
+
+- **nginx**: gives `.metadata` the type `text/plain` and `.provenance` `application/json` (everything else stays
+  `application/octet-stream`) and turns on `gzip` for those two types. nginx has no zstd without a third-party
+  module; gzip is understood by every client.
+- **Caddy**: `encode zstd gzip` for paths ending in `.metadata` or `.provenance`.
+- **Apache httpd**: `SetOutputFilter DEFLATE` (mod_deflate, gzip) for files ending in `.metadata` or
+  `.provenance`.
+
+Do not turn on compression for the whole files location: every wheel download would be recompressed for nothing.

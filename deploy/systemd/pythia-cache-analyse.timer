@@ -1,0 +1,13 @@
+# Starts pythia-cache-analyse.service every 10 minutes (a run without new files takes a moment). Works as a system unit
+# (/etc/systemd/system, host install) and as a user unit
+# (~/.config/systemd/user, rootless podman quadlet: it then starts the one-shot container pythia-cache-analyse.container).
+
+[Unit]
+Description=pythia: analyse newly cached upstream files, every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=1m
+
+[Install]
+WantedBy=timers.target

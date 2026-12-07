@@ -131,6 +131,9 @@ async def test_existing_project_needs_a_project_role(client: httpx2.AsyncClient,
   other_token = await make_key(db, other)
 
   assert (await upload(client, other_token, wheel(version='2.0'))).status_code == 403
+  # rights come before anything about the file: no hint which filenames exist, no work on files of others
+  assert (await upload(client, other_token, wheel(version='1.0'))).status_code == 403
+  assert (await upload(client, other_token, ('demo-3.0-py3-none-any.whl', b'not a wheel'))).status_code == 403
 
   project = await project_named(db, 'demo')
   db.add(ProjectMember(project_id=project.id, role=ProjectRole.MAINTAINER, user_id=other.id))

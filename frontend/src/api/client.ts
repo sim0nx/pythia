@@ -44,8 +44,6 @@ export interface RequestOptions {
   /** Do not trigger the global unauthorized handler (login flow, initial session probe). */
   allowUnauthorized?: boolean
   signal?: AbortSignal
-  /** Return the body as text (plain-text endpoints such as the public key). */
-  text?: boolean
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
@@ -74,7 +72,7 @@ async function toProblem(response: Response): Promise<ProblemBody> {
 }
 
 export async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: options.text ? 'text/plain' : 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET' && method !== 'HEAD' && csrfToken) headers[CSRF_HEADER] = csrfToken
   let body: BodyInit | undefined
   if (options.body instanceof FormData) {
@@ -105,7 +103,6 @@ export async function request<T>(method: string, path: string, options: RequestO
     throw new ApiError(problem)
   }
   if (response.status === 204 || response.headers.get('content-length') === '0') return undefined as T
-  if (options.text) return (await response.text()) as T
   return (await response.json()) as T
 }
 

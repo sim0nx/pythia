@@ -8,13 +8,14 @@ import json
 import pathlib
 import zipfile
 from collections.abc import MutableMapping
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import fastapi
 import httpx2
 import pytest
 import sqlalchemy as sa
+import sqlalchemy.event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import cli
@@ -23,8 +24,10 @@ from backend.auth.permissions import BuiltinRole
 from backend.db.base import utcnow
 from backend.db.models import OsvAdvisory, OsvAffected, UpstreamFile, UpstreamProject
 from backend.settings import DatabaseSettings, Settings
+from backend.upstream import cache as upstream_cache
 from backend.upstream import config as upstream_config
 from backend.upstream import osv, pages
+from backend.upstream.client import PageResult, UpstreamClient
 from tests.conftest import make_key, make_user, migrate
 from tests.dists import basic, bearer, upload, wheel
 from tests.fake_upstream import FILES, INDEX, FakeFile, FakeUpstream
@@ -82,7 +85,7 @@ async def test_pass_through_page_is_rewritten_to_the_cache(client: httpx2.AsyncC
   assert (data['name'], data['versions'], data['project-status']) == ('requests', ['2.31.0', '2.32.0'], {'status': 'active'})
   first = data['files'][0]
   sha = hashlib.sha256(b'wheel 2.31.0').hexdigest()
-  assert first['url'] == f'/files/cache/{sha[:2]}/{sha}/requests-2.31.0-py3-none-any.whl'
+  assert first['url'] == f'/files/cache/requests/{sha[:2]}/{sha}/requests-2.31.0-py3-none-any.whl'
   assert first['hashes'] == {'sha256': sha}
   assert first['upload-time'] == '2020-01-01T00:00:00.000000Z'
   assert first['core-metadata'] == {'sha256': hashlib.sha256(b'Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n').hexdigest()}
@@ -90,7 +93,7 @@ async def test_pass_through_page_is_rewritten_to_the_cache(client: httpx2.AsyncC
   assert len(requests_upstream.requests) == 1
 
   html = await client.get('/simple/Requests/', follow_redirects=True, headers={'Accept': 'text/html'})
-  assert f'href="/files/cache/{sha[:2]}/{sha}/requests-2.31.0-py3-none-any.whl#sha256={sha}"' in html.text
+  assert f'href="/files/cache/requests/{sha[:2]}/{sha}/requests-2.31.0-py3-none-any.whl#sha256={sha}"' in html.text
   assert len(requests_upstream.requests) == 1  # served from the stored page within the TTL
 
 
@@ -176,7 +179,7 @@ async def test_packages_url_redirects_to_the_cached_file(app: fastapi.FastAPI, c
   response = await client.get('/packages/requests-2.31.0-py3-none-any.whl')
 
   digest = hashlib.sha256(b'wheel 2.31.0').hexdigest()
-  assert (response.status_code, response.headers['location']) == (302, f'/files/cache/{digest[:2]}/{digest}/requests-2.31.0-py3-none-any.whl')
+  assert (response.status_code, response.headers['location']) == (302, f'/files/cache/requests/{digest[:2]}/{digest}/requests-2.31.0-py3-none-any.whl')
   assert (await client.get(response.headers['location'])).content == b'wheel 2.31.0'
   assert (await client.get('/packages/requests-9.9.9.tar.gz')).status_code == 404
   assert (await client.get('/packages/unknown-1.0.tar.gz')).status_code == 404
@@ -197,6 +200,90 @@ async def test_packages_url_follows_the_page_rules(client: httpx2.AsyncClient, a
   assert (await upload(client, admin_key, wheel('requests', '0.1'))).status_code == 200
   assert (await client.get('/packages/requests-2.31.0.tar.gz')).status_code == 404  # the local project shadows upstream
   assert (await client.get('/packages/requests-0.1-py3-none-any.whl')).headers['location'].startswith('/files/local/')
+
+
+def wheels(name: str, count: int) -> list[FakeFile]:
+  return [FakeFile(f'{name}-1.{number}-py3-none-any.whl', f'{name} {number}'.encode(), OLD) for number in range(count)]
+
+
+def count_statements(app: fastapi.FastAPI) -> list[str]:
+  statements: list[str] = []
+
+  def record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+    statements.append(statement)
+
+  sqlalchemy.event.listen(app.state.database.engine.sync_engine, 'before_cursor_execute', record)
+  return statements
+
+
+def file_writes(statements: list[str]) -> list[str]:
+  return [statement for statement in statements if statement.lstrip().upper().startswith(('INSERT', 'UPDATE')) and 'upstream_file' in statement]
+
+
+async def test_only_requested_files_are_stored(app: fastapi.FastAPI, client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
+  # D74: a page lists every file of every version; storing a row for each made cold pulls slow (and SQLite lock up)
+  upstream.add('big', *wheels('big', 1500))
+  statements = count_statements(app)
+
+  files = {item['filename']: item['url'] for item in (await page(client, 'big'))['files']}
+
+  assert len(files) == 1500
+  assert file_writes(statements) == []
+  assert len(statements) < 20, len(statements)
+  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamFile)) == 0
+
+  assert (await client.get(files['big-1.7-py3-none-any.whl'])).content == b'big 7'
+  stored = (await db.execute(sa.select(UpstreamFile.version, UpstreamFile.upload_time, UpstreamFile.cached_size))).all()
+  assert stored == [('1.7', OLD, 5)]
+
+  # a refresh touches only the files requested before
+  await set_config(app, db, page_ttl_seconds=0)
+  upstream.projects['big'].files.append(FakeFile('big-2.0-py3-none-any.whl', b'big 2.0', OLD))
+  statements.clear()
+  assert len((await page(client, 'big'))['files']) == 1501
+  assert file_writes(statements) == []
+  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamFile)) == 1
+
+
+async def test_file_urls_name_their_project(client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession) -> None:
+  shared = FakeFile('old-1.0-py3-none-any.whl', b'shared', OLD)
+  upstream.add('old', shared)
+  old_url = (await page(client, 'old'))['files'][0]['url']
+  assert (await client.get(old_url)).status_code == 200
+  upstream.add('new', shared, FakeFile('new-1.0-py3-none-any.whl', b'new', OLD))
+  new_files = {item['filename']: item['url'] for item in (await page(client, 'new'))['files']}
+  sha = hashlib.sha256(b'new').hexdigest()
+
+  # a project's URL serves only files its own page lists; unknown projects, other spellings and the old form are 404
+  assert (await client.get(f'/files/cache/old/{sha[:2]}/{sha}/new-1.0-py3-none-any.whl')).status_code == 404
+  assert (await client.get(f'/files/cache/nothing/{sha[:2]}/{sha}/new-1.0-py3-none-any.whl')).status_code == 404
+  assert (await client.get(new_files['new-1.0-py3-none-any.whl'].replace('/new/', '/New/'))).status_code == 404
+  assert (await client.get(f'/files/cache/{sha[:2]}/{sha}/new-1.0-py3-none-any.whl')).status_code == 404
+
+  # a file listed by another project's page too (renamed projects) belongs to the project it was last requested for
+  assert (await client.get(new_files['old-1.0-py3-none-any.whl'])).content == b'shared'
+  owners = dict((await db.execute(sa.select(UpstreamFile.filename, UpstreamProject.normalized_name).join(UpstreamProject))).all())
+  assert owners == {'old-1.0-py3-none-any.whl': 'new'}
+
+
+async def test_no_transaction_is_open_while_upstream_is_asked(db: AsyncSession) -> None:
+  # a write flushed earlier in the request (e.g. an API key's last use) must not hold the lock during network I/O
+  open_during_fetch: list[bool] = []
+
+  class Probe:
+    async def fetch_page(self, _config: object, _name: str, _etag: str | None = None) -> PageResult:
+      open_during_fetch.append(db.in_transaction())
+      return PageResult('not_found')
+
+  db.add(UpstreamProject(normalized_name='earlier', found=False, fetched_at=utcnow()))
+  await db.flush()
+  config = await upstream_config.load_config(db)
+
+  result = await upstream_cache.lookup(db, cast('UpstreamClient', Probe()), config, 'probe')
+
+  assert open_during_fetch == [False]
+  assert not result.found
+  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamProject)) == 2
 
 
 # --- files -----------------------------------------------------------------------------------------------------------
@@ -223,13 +310,25 @@ async def test_hash_mismatch_is_not_cached(client: httpx2.AsyncClient, upstream:
   upstream.add('bad', FakeFile('bad-1.0.tar.gz', b'good bytes', OLD, corrupt=True))
   url = (await page(client, 'bad'))['files'][0]['url']
 
-  assert (await client.get(url)).content == b'good bytestampered'  # the client's own hash check fails
-  await client.get(url)
+  # the bytes went out while they arrived; at the mismatch the response is broken off, never ended as complete
+  for _ in range(2):
+    with pytest.raises(ConnectionAbortedError):
+      await client.get(url)
 
   assert len(upstream.file_requests('bad-1.0.tar.gz')) == 2
   row = await db.scalar(sa.select(UpstreamFile).execution_options(populate_existing=True))
   assert row is not None
   assert row.cached_at is None
+
+
+async def test_encoded_upstream_files_are_passed_on_decoded(client: httpx2.AsyncClient, upstream: FakeUpstream) -> None:
+  content = b'sdist bytes ' * 100
+  upstream.add('zipped', FakeFile('zipped-1.0.tar.gz', content, OLD, gzip=True))
+  url = (await page(client, 'zipped'))['files'][0]['url']
+  first = await client.get(url)
+  assert first.content == content
+  assert first.headers.get('content-length') in {None, str(len(content))}  # never the encoded length
+  assert (await client.get(url)).content == content  # cached: the decoded file, hash verified
 
 
 async def test_metadata_and_provenance(client: httpx2.AsyncClient, upstream: FakeUpstream) -> None:
@@ -351,7 +450,7 @@ async def test_minimum_release_age(app: fastapi.FastAPI, client: httpx2.AsyncCli
   assert sorted(item['filename'] for item in data['files']) == ['requests-2.30.0.tar.gz', 'requests-2.31.0-py3-none-any.whl', 'requests-2.31.0.tar.gz']
   assert data['versions'] == ['2.30.0', '2.31.0']
   young = hashlib.sha256(b'sdist 2.32.0').hexdigest()
-  assert (await client.get(f'/files/cache/{young[:2]}/{young}/requests-2.32.0.tar.gz')).status_code == 403
+  assert (await client.get(f'/files/cache/requests/{young[:2]}/{young}/requests-2.32.0.tar.gz')).status_code == 403
 
 
 def osv_export(*documents: dict[str, Any]) -> bytes:
@@ -487,3 +586,9 @@ def test_page_parsing_resolves_relative_urls() -> None:
   assert parsed['files'][0]['hashes'] == {'sha256': 'a' * 64}
   assert parsed['versions'] == ['1.0']
   assert (pages.version_of('Foo-1.0.zip'), pages.version_of('foo-2.0-py3-none-any.whl'), pages.version_of('README')) == ('1.0', '2.0', None)
+
+
+async def test_oversized_pages_are_refused(client: httpx2.AsyncClient, upstream: FakeUpstream, monkeypatch: pytest.MonkeyPatch) -> None:
+  upstream.add('huge', *(FakeFile(f'huge-{index}.0.tar.gz', b'x', OLD) for index in range(50)))
+  monkeypatch.setattr('backend.upstream.client.MAX_PAGE_BYTES', 1000)
+  assert (await client.get('/simple/huge/', headers=JSON)).status_code == 503

@@ -130,15 +130,6 @@ class Principal(pydantic.BaseModel):
       api_key_id=api_key_id,
     )
 
-  @property
-  def is_admin(self) -> bool:
-    """Whether the principal holds `admin`.
-
-    Returns:
-      True for admins.
-    """
-    return GlobalPermission.ADMIN in self.permissions
-
   def has(self, *permissions: GlobalPermission) -> bool:
     """Whether the principal holds every given permission.
 

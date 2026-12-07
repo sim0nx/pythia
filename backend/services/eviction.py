@@ -222,8 +222,9 @@ async def preview(session: AsyncSession, now: dt.datetime, rules: EvictionRules 
 
 
 async def _forget(session: AsyncSession, ids: list[uuid.UUID]) -> None:
+  # only requested files have a row (D74): an evicted file's row goes with it; a new request creates it again
   for start in range(0, len(ids), 500):
-    await session.execute(sa.update(UpstreamFile).where(UpstreamFile.id.in_(ids[start : start + 500])).values(cached_at=None, cached_size=None))
+    await session.execute(sa.delete(UpstreamFile).where(UpstreamFile.id.in_(ids[start : start + 500])))
 
 
 async def apply(session: AsyncSession, now: dt.datetime) -> tuple[list[EvictionCandidate], list[str]]:
@@ -254,7 +255,7 @@ async def purge(session: AsyncSession, project: UpstreamProject) -> tuple[int, l
   """
   rows = list(await session.scalars(sa.select(UpstreamFile).where(UpstreamFile.project_id == project.id)))
   cached = [row.id for row in rows if row.cached_at is not None]
-  await _forget(session, cached)
+  await _forget(session, [row.id for row in rows])
   project.fetched_at = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
   project.etag = None
   return len(cached), [key for row in rows for key in storage_keys(row.sha256, row.filename)]

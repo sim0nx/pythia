@@ -1,4 +1,6 @@
-"""Cached upstream files: `/files/cache/<sha256[:2]>/<sha256>/<filename>` (+ `.metadata`, `.provenance`).
+"""Cached upstream files: `/files/cache/<project>/<sha256[:2]>/<sha256>/<filename>` (+ `.metadata`, `.provenance`).
+
+Only what clients request is stored (D74): a file's row is created from its project's stored page on the first request.
 
 On first request a file is streamed from upstream to the client while written to `data/cache/`; it is kept only if its
 SHA-256 matches the one upstream announced (D3). Concurrent requests for the same file wait for that download.
@@ -17,14 +19,16 @@ from collections.abc import AsyncIterator
 import fastapi
 import httpx2
 import sqlalchemy as sa
+from sqlalchemy import orm
 
 from backend.api import state as app_state
-from backend.api.files import public_location
+from backend.api.files import METADATA_SUFFIX, public_location
 from backend.api.problems import Problem
 from backend.api.reader import IndexReader
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import UpstreamFile, UpstreamProject
+from backend.index import names
 from backend.services.downloads import CACHE, DownloadCounter
 from backend.settings import ReadMode
 from backend.storage.filesystem import FileSystemStorage, PendingWrite
@@ -37,7 +41,6 @@ logger = logging.getLogger(__name__)
 
 router = fastapi.APIRouter(include_in_schema=False)
 
-METADATA_SUFFIX = '.metadata'
 PROVENANCE_SUFFIX = '.provenance'
 DOWNLOAD_TOUCH_INTERVAL = dt.timedelta(hours=1)
 QUEUE_CHUNKS = 16
@@ -116,12 +119,13 @@ async def _download(
       await asyncio.to_thread(pending.write, chunk)
       await download.send(chunk)
     counter.upstream_bytes(size)
-    if hmac.compare_digest(digest.hexdigest(), target.sha256):
-      await asyncio.to_thread(pending.commit)
-      stored = True
-      await _record_cached(request, target.row_id, size)
-    else:
+    if not hmac.compare_digest(digest.hexdigest(), target.sha256):
+      # the client's response is broken off (not ended normally), so it never takes the bytes for a complete file
       logger.error('hash mismatch for %s from upstream (expected %s, got %s); not cached', target.filename, target.sha256, digest.hexdigest())
+      return
+    await asyncio.to_thread(pending.commit)
+    stored = True
+    await _record_cached(request, target.row_id, size)
     ended = True
     await download.send(None)
   except Exception as exc:  # noqa: BLE001  # the task has no caller: log, tell the client, end
@@ -169,7 +173,8 @@ async def _stream_and_store(
       download.leave()
 
   headers = _headers(request)
-  if response.headers.get('content-length') is not None:
+  # the body is passed on decoded: upstream's length is only right if it sent the file without a content encoding
+  if response.headers.get('content-length') is not None and response.headers.get('content-encoding', 'identity') == 'identity':
     headers['Content-Length'] = response.headers['content-length']
   return fastapi.responses.StreamingResponse(body(), media_type='application/octet-stream', headers=headers)
 
@@ -185,13 +190,16 @@ async def _small_document(storage: FileSystemStorage, client: UpstreamClient, co
   await asyncio.to_thread(storage.write_bytes, key, data)
 
 
-@router.api_route('/files/cache/{prefix}/{sha256}/{filename}', methods=['GET', 'HEAD'])
-async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.Request, session: DbSession, _reader: IndexReader) -> fastapi.Response:
+@router.api_route('/files/cache/{name}/{prefix}/{sha256}/{filename}', methods=['GET', 'HEAD'])
+async def cached_file(
+  name: str, prefix: str, sha256: str, filename: str, *, request: fastapi.Request, session: DbSession, _reader: IndexReader
+) -> fastapi.Response:
   """Serve an upstream file (or its core metadata / provenance), fetching and caching it on first use.
 
   Policies apply here too: blocked projects (403), quarantined upstream projects (404, D54), hidden releases (403).
 
   Args:
+    name: Normalized name of the upstream project whose page lists the file.
     prefix: First two characters of the digest.
     sha256: SHA-256 of the distribution file.
     filename: The filename, optionally with `.metadata` or `.provenance`.
@@ -205,26 +213,32 @@ async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.
   Raises:
     Problem: 403 blocked, 404 unknown, 502 upstream failure.
   """
-  if prefix != sha256[:2]:
+  if prefix != sha256[:2] or name != names.normalize(name):
     raise Problem(404, 'File not found')
   suffix = METADATA_SUFFIX if filename.endswith(METADATA_SUFFIX) else PROVENANCE_SUFFIX if filename.endswith(PROVENANCE_SUFFIX) else ''
   base = filename.removesuffix(suffix) if suffix else filename
+  config = await upstream_config.cached_config(app_state.settings_cache(request))
+  if not config.enabled:
+    raise Problem(404, 'File not found')
+  # the page (megabytes for big projects) is not loaded here: only its status, and the entry when the row is created
   found = (
     await session.execute(
-      sa.select(UpstreamFile, UpstreamProject)
-      .join(UpstreamProject, UpstreamFile.project_id == UpstreamProject.id)
-      .where(UpstreamFile.sha256 == sha256, UpstreamFile.filename == base)
+      sa.select(UpstreamProject, UpstreamProject.page['status'].as_string())
+      .options(orm.defer(UpstreamProject.page))
+      .where(UpstreamProject.normalized_name == name, UpstreamProject.found.is_(True))
     )
   ).first()
-  config = await upstream_config.cached_config(app_state.settings_cache(request))
-  if found is None or not config.enabled:
+  if found is None:
     raise Problem(404, 'File not found')
-  row, project = found
+  project, status = found
   policy = await upstream_config.cached_policy(app_state.settings_cache(request))
   reason = policy.block_reason(project.normalized_name)
   if reason is not None:
     raise Problem(403, 'Blocked by policy', f'upstream project {project.normalized_name!r} is {reason} of this index')
-  if isinstance(project.page, dict) and project.page.get('status') == 'quarantined':
+  if status == 'quarantined':
+    raise Problem(404, 'File not found')
+  row = await upstream_cache.file_row(session, project, sha256, base)
+  if row is None:
     raise Problem(404, 'File not found')
   malicious = await upstream_cache.malicious_advisories(session, policy, project.normalized_name)
   if upstream_cache.file_hidden(row.version, row.upload_time, policy, malicious, utcnow()):
@@ -237,6 +251,8 @@ async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.
     if not await asyncio.to_thread(storage.exists, key):
       if suffix == PROVENANCE_SUFFIX and row.provenance_url is None:
         raise Problem(404, 'File not found')
+      # a pooled connection must never wait for upstream: the pool is small and every other request needs it too
+      await session.commit()
       url = row.provenance_url if suffix == PROVENANCE_SUFFIX and row.provenance_url is not None else f'{row.url}{METADATA_SUFFIX}'
       await _small_document(storage, client, config, key=key, url=url, sha256=row.metadata_sha256 if suffix == METADATA_SUFFIX else None)
     location = public_location(app_state.settings(request), 'cache', key)
@@ -247,6 +263,7 @@ async def cached_file(prefix: str, sha256: str, filename: str, request: fastapi.
 
   waiting = _downloads.get(key)
   if waiting is not None:
+    await session.commit()  # release the connection while another request downloads the file
     await waiting.wait()
   counter = app_state.downloads(request)
   if await asyncio.to_thread(storage.exists, key):

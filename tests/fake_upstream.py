@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+import gzip
 import hashlib
 import html
 import json
@@ -22,8 +23,11 @@ class FakeFile:
   metadata: bytes | None = None
   provenance: bytes | None = None
   yanked: bool | str = False
+  requires_python: str | None = None
   # serve other bytes than announced (hash mismatch)
   corrupt: bool = False
+  # send the file gzip-encoded (Content-Encoding), as some mirrors do
+  gzip: bool = False
 
 
 @dataclasses.dataclass
@@ -67,6 +71,8 @@ class FakeUpstream:
       'size': len(item.content),
       'yanked': item.yanked,
     }
+    if item.requires_python is not None:
+      entry['requires-python'] = item.requires_python
     if item.upload_time is not None:
       entry['upload-time'] = item.upload_time.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
     if item.metadata is not None:
@@ -112,6 +118,9 @@ class FakeUpstream:
   def _file(self, url: str) -> httpx2.Response:
     for project in self.projects.values():
       for item in project.files:
+        if url == f'{self.files}{item.filename}' and item.gzip:
+          body = gzip.compress(item.content)
+          return httpx2.Response(200, content=body, headers={'Content-Length': str(len(body)), 'Content-Encoding': 'gzip'})
         if url == f'{self.files}{item.filename}':
           return httpx2.Response(
             200, content=item.content + (b'tampered' if item.corrupt else b''), headers={'Content-Length': str(len(item.content) + (8 if item.corrupt else 0))}

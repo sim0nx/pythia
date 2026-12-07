@@ -139,6 +139,8 @@ class ServerSettings(_Section):
     public_files_url: Where the reverse proxy serves `storage.path` (D18), e.g. `/files-direct` or
       `https://cdn.example.org/pythia`. When set and the read mode is public, stored files are answered with a 302
       there (downloads are still counted); upstream files not cached yet are always streamed by the app.
+    workers: granian worker processes started by `scripts/serve.sh` and the container (D75); explicit `--workers`
+      arguments win. Serving pages is CPU-bound Python, so more workers serve more clients at once.
   """
 
   trusted_proxies: StrList = ('127.0.0.1',)
@@ -147,6 +149,7 @@ class ServerSettings(_Section):
   allowed_origins: StrList = ()
   public_url: str | None = None
   public_files_url: str | None = None
+  workers: int = pydantic.Field(default=4, ge=1, le=256)
 
   @pydantic.field_validator('public_files_url', mode='after')
   @classmethod

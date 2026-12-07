@@ -7,11 +7,14 @@ D54-D57) and the name check of new local projects (D23, D53).
 import asyncio
 import dataclasses
 import datetime as dt
+import uuid
 import weakref
-from typing import Any
+from typing import Any, cast
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
+from uuid_utils.compat import uuid7
 
 from backend.db.base import utcnow
 from backend.db.models import UpstreamFile, UpstreamProject
@@ -53,24 +56,85 @@ async def _row(session: AsyncSession, name: str) -> UpstreamProject | None:
   return await session.scalar(sa.select(UpstreamProject).where(UpstreamProject.normalized_name == name).execution_options(populate_existing=True))
 
 
-async def _sync_files(session: AsyncSession, project: UpstreamProject, page: dict[str, Any]) -> None:
-  existing = {(row.sha256, row.filename): row for row in (await session.scalars(sa.select(UpstreamFile).where(UpstreamFile.project_id == project.id))).all()}
-  for entry in page['files']:
-    key = (entry['hashes']['sha256'], entry['filename'])
-    row = existing.get(key)
+# columns of `upstream_file` taken from the page entry
+
+
+def _file_values(entry: dict[str, Any]) -> dict[str, Any]:
+  current = pages.current(entry)
+  return {
+    'url': current['url'],
+    'version': current['version'],
+    'upload_time': pages.upload_time(current['upload_time']),
+    'metadata_sha256': current['metadata_sha256'],
+    'provenance_url': current['provenance'],
+    'yanked': current['yanked'] is not False,
+    'yanked_reason': current['yanked'][:1000] if isinstance(current['yanked'], str) and current['yanked'] else None,
+    'requires_python': current['requires_python'][:500] if current['requires_python'] else None,
+  }
+
+
+async def _refresh_rows(session: AsyncSession, project_id: uuid.UUID, page: dict[str, Any]) -> None:
+  """Update the file rows a project already has (files requested before, D74) from its new page.
+
+  Files that were never requested have no row, so a refresh writes at most a handful of rows.
+
+  Args:
+    session: The database session.
+    project_id: The upstream project.
+    page: Its new page.
+  """
+  rows = list(await session.scalars(sa.select(UpstreamFile).where(UpstreamFile.project_id == project_id)))
+  if not rows:
+    return
+  entries = {(entry['hashes']['sha256'], entry['filename']): entry for entry in page['files']}
+  for row in rows:
+    entry = entries.get((row.sha256, row.filename))
+    if entry is None:
+      continue  # no longer listed upstream; a cached copy stays until it is evicted
+    for name, value in _file_values(entry).items():
+      if getattr(row, name) != value:
+        setattr(row, name, value)
+
+
+async def file_row(session: AsyncSession, project: UpstreamProject, sha256: str, filename: str) -> UpstreamFile | None:
+  """The row of a file of an upstream project, created from the stored page on its first request (D74).
+
+  Only requested files get a row; a page lists every file of every version, most of which nobody downloads.
+
+  Args:
+    session: The database session.
+    project: The upstream project (its page may be deferred; it is loaded only when the row is created).
+    sha256: The file's SHA-256.
+    filename: The filename.
+
+  Returns:
+    The row, or None if the project's page does not list the file.
+  """
+  query = sa.select(UpstreamFile).where(UpstreamFile.sha256 == sha256, UpstreamFile.filename == filename)
+  row = await session.scalar(query)
+  if row is not None and row.project_id == project.id:
+    return row
+  page = await session.scalar(sa.select(UpstreamProject.page).where(UpstreamProject.id == project.id))
+  files = page.get('files', []) if isinstance(page, dict) else []
+  entry = next((item for item in files if item['filename'] == filename and item['hashes']['sha256'] == sha256), None)
+  if entry is None:
+    return None
+  values = {'project_id': project.id} | _file_values(entry)
+  if row is None:
+    # concurrent first requests for the same file: the unique (sha256, filename) key keeps one row
+    insert = postgresql.insert if session.get_bind().dialect.name == 'postgresql' else sqlite.insert
+    table = cast('sa.Table', UpstreamFile.__table__)
+    await session.execute(
+      insert(table).values(id=uuid7(), sha256=sha256, filename=filename, **values).on_conflict_do_nothing(index_elements=['sha256', 'filename'])
+    )
+    row = await session.scalar(query.execution_options(populate_existing=True))
     if row is None:
-      # the same file may be listed by another project's page (renamed projects); the unique key prevents duplicates
-      claimed = await session.scalar(sa.select(UpstreamFile).where(UpstreamFile.sha256 == key[0], UpstreamFile.filename == key[1]))
-      row = claimed or UpstreamFile(sha256=key[0], filename=key[1])
-      if claimed is None:
-        session.add(row)
-    row.project_id = project.id
-    row.url = entry['url']
-    row.version = pages.version_of(entry['filename'])
-    row.upload_time = pages.upload_time(entry['upload_time'])
-    row.metadata_sha256 = entry['metadata_sha256']
-    row.provenance_url = entry['provenance']
-  await session.flush()
+      return None
+  # also a file listed by another project's page before (renamed projects): it now belongs to this one
+  for name, value in values.items():
+    if getattr(row, name) != value:
+      setattr(row, name, value)
+  return row
 
 
 async def lookup(session: AsyncSession, client: UpstreamClient, config: UpstreamConfig, name: str) -> Lookup:
@@ -101,22 +165,28 @@ async def lookup(session: AsyncSession, client: UpstreamClient, config: Upstream
     row = await _row(session, name)
     if row is not None and _fresh(row, config, now):
       return Lookup(row, stale=False)
+    # no write transaction may stay open while upstream is asked (SQLite: it would block every other writer); the
+    # request may have flushed small changes already (e.g. an API key's last use)
+    await session.commit()
     try:
       result = await client.fetch_page(config, name, row.etag if row is not None and row.found else None)
     except UpstreamUnavailableError:
       if row is None:
         raise
       return Lookup(row, stale=True)
+    # from here on the transaction only writes: one row for the page (D74), plus the few files requested before
+    known = row is not None
     if row is None:
       row = UpstreamProject(normalized_name=name, found=False, fetched_at=now)
       session.add(row)
     row.fetched_at = utcnow()
     if result.status == 'ok' and result.page is not None:
       row.found, row.page, row.etag = True, result.page, result.etag
-      await session.flush()
-      await _sync_files(session, row, result.page)
+      row.status, row.latest_version = result.page['status'], result.page.get('latest')
+      if known:
+        await _refresh_rows(session, row.id, result.page)
     elif result.status == 'not_found':
-      row.found, row.page, row.etag = False, None, None
+      row.found, row.page, row.etag, row.status, row.latest_version = False, None, None, None, None
     await session.commit()
     return Lookup(row, stale=False)
 
@@ -226,11 +296,16 @@ async def page_view(session: AsyncSession, row: UpstreamProject, policy: Upstrea
   now = utcnow()
   malicious = await malicious_advisories(session, policy, row.normalized_name)
   quarantined = page['status'] == 'quarantined'
+  entries = [pages.current(entry) for entry in page['files']]
+  if not policy.min_age_days and not malicious:
+    # no per-file policy: the stored page as it is (the common case; no per-file work beyond the list)
+    files = [] if quarantined else [FileView(entry, entry['version']) for entry in entries]
+    return PageView(name=row.normalized_name, status=page['status'], status_reason=page['status_reason'], versions=list(page['versions']), files=files)
   visible: list[FileView] = []
   hidden_versions: set[str] = set()
   shown_versions: set[str] = set()
-  for entry in page['files']:
-    version = pages.version_of(entry['filename'])
+  for entry in entries:
+    version = entry['version']
     if file_hidden(version, pages.upload_time(entry['upload_time']), policy, malicious, now):
       if version is not None:
         hidden_versions.add(version)

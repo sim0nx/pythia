@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // ECharts wrapper: registers only the chart types used, follows the Vuetify light/dark theme.
-import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { BarChart, GraphChart, LineChart, PieChart } from 'echarts/charts'
 import { DatasetComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { use } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
@@ -9,7 +9,7 @@ import { computed } from 'vue'
 import VChart from 'vue-echarts'
 import { useTheme } from 'vuetify'
 
-use([BarChart, LineChart, PieChart, DatasetComponent, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
+use([BarChart, GraphChart, LineChart, PieChart, DatasetComponent, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 
 const props = withDefaults(defineProps<{ option: EChartsOption; height?: string; label: string }>(), { height: '280px' })
 

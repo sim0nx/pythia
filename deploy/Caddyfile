@@ -22,6 +22,15 @@ pypi.example.org {
   #   @allowed path_regexp ^/(local|cache)/[^.][^/]*/[^.][^/]*/[^./][^/]*$
   #   handle @allowed {
   #     root * /opt/pythia/data
+  #     # core metadata and provenance are text: compressed like pythia's own answers (D76); archives are not
+  #     @text path *.metadata *.provenance
+  #     encode @text zstd gzip {
+  #       match {
+  #         header Content-Type application/octet-stream*
+  #         header Content-Type application/json*
+  #         header Content-Type text/*
+  #       }
+  #     }
   #     file_server
   #   }
   #   handle {

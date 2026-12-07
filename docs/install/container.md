@@ -75,7 +75,7 @@ cp /path/to/checkout/deploy/container/pythia*.container ~/.config/containers/sys
 cp /path/to/checkout/deploy/systemd/pythia-*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user start pythia
-systemctl --user enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-osv-refresh.timer
+systemctl --user enable --now pythia-prune.timer pythia-retention.timer pythia-cache-evict.timer pythia-cache-analyse.timer pythia-osv-refresh.timer
 podman exec pythia pythia create-admin --email admin@example.org --full-name "Admin"   # prints a one-time password
 ```
 

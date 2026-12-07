@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.problems import Problem
-from backend.auth.permissions import ProjectAction
+from backend.auth.permissions import GlobalPermission, ProjectAction
 from backend.auth.principal import Principal, PrincipalKind
 from backend.db.base import utcnow
 from backend.db.models import DistributionFile, PackageType, Project, ProjectStatus, Release
@@ -135,6 +135,14 @@ def _new_release(project: Project, checked: _Checked) -> Release:
   )
 
 
+async def _ensure_may_upload(session: AsyncSession, principal: Principal, name: str) -> None:
+  project = await project_service.find_project(session, name)
+  if project is not None:
+    await project_service.ensure_can(session, principal, project, ProjectAction.UPLOAD)
+  elif not principal.has(GlobalPermission.PROJECT_CREATE) or not principal.covers(names.normalize(name)):
+    raise Problem(403, 'Permission denied', f'not allowed to create project {name!r}')
+
+
 async def _target_project(session: AsyncSession, principal: Principal, name: str, upstream: UpstreamClient) -> Project:
   project = await project_service.find_project(session, name)
   if project is None:
@@ -167,6 +175,9 @@ async def upload(
   Raises:
     Problem: 400 for invalid uploads and existing files, 403 without permission.
   """
+  # rights first (by the form's name; the file must carry the same name): nobody without them gets the file read or
+  # learns which filenames exist
+  await _ensure_may_upload(session, principal, form.name)
   if await session.scalar(sa.select(DistributionFile.id).where(DistributionFile.filename == form.filename)) is not None:
     raise Problem(400, FILE_EXISTS, f'{form.filename} exists; filenames cannot be overwritten')
   checked = await asyncio.to_thread(_check, source, form)

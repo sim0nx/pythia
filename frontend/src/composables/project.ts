@@ -144,3 +144,40 @@ export function stringList(value: unknown): string[] {
       .filter(Boolean)
   return []
 }
+
+function urlsOf(element: Element): string[] {
+  const srcset = (element.getAttribute('srcset') ?? '').split(',').map((candidate) => candidate.trim().split(/\s+/)[0] ?? '')
+  return [element.getAttribute('src') ?? '', ...srcset].filter((url) => url !== '')
+}
+
+/**
+ * README HTML without images from other sites (D36, setting off): each such image becomes its alt text (or nothing),
+ * `<picture>` sources from other sites are dropped. The backend's CSP blocks them too, but only where the backend
+ * serves the page (not on the Vite dev server), and a blocked image would still show as a broken image.
+ */
+export function withoutExternalImages(html: string, origin: string): string {
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  const external = (url: string): boolean => {
+    try {
+      return new URL(url, origin).origin !== origin
+    } catch {
+      return true
+    }
+  }
+  for (const source of document.querySelectorAll('source')) {
+    if (urlsOf(source).some(external)) source.remove()
+  }
+  for (const image of document.querySelectorAll('img')) {
+    if (!urlsOf(image).some(external)) continue
+    const alt = image.getAttribute('alt') ?? ''
+    if (alt) {
+      const text = document.createElement('span')
+      text.className = 'readme-image-alt'
+      text.textContent = alt
+      image.replaceWith(text)
+    } else {
+      image.remove()
+    }
+  }
+  return document.body.innerHTML
+}

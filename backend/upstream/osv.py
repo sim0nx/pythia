@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Iterator
 from typing import Any, BinaryIO
 
+import pydantic
 import sqlalchemy as sa
 from packaging.version import InvalidVersion, Version
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,6 +193,34 @@ class Affecting:
     return parsed is not None and any(_in_range(parsed, events) for events in self.ranges)
 
 
+class Advisory(pydantic.BaseModel):
+  """An OSV advisory as the API shows it.
+
+  Attributes:
+    id: OSV id.
+    summary: Summary.
+    aliases: Other ids (CVE, ...).
+    malicious: A `MAL-*` advisory.
+  """
+
+  id: str
+  summary: str | None
+  aliases: list[str]
+  malicious: bool
+
+  @classmethod
+  def of(cls, advisory: Affecting) -> 'Advisory':
+    """The API view of a stored advisory.
+
+    Args:
+      advisory: The advisory.
+
+    Returns:
+      The view.
+    """
+    return cls(id=advisory.id, summary=advisory.summary, aliases=advisory.aliases, malicious=advisory.malicious)
+
+
 async def advisories_for(session: AsyncSession, normalized_name: str) -> list[Affecting]:
   """Advisories that name a project.
 
@@ -202,20 +231,36 @@ async def advisories_for(session: AsyncSession, normalized_name: str) -> list[Af
   Returns:
     The advisories, by id.
   """
-  query = (
-    sa.select(OsvAffected, OsvAdvisory)
-    .join(OsvAdvisory, OsvAffected.advisory_id == OsvAdvisory.id)
-    .where(OsvAffected.normalized_name == normalized_name)
-    .order_by(OsvAdvisory.id)
-  )
-  return [
-    Affecting(
-      id=advisory.id,
-      summary=advisory.summary,
-      aliases=list(advisory.aliases or []),
-      malicious=advisory.malicious,
-      versions=frozenset(affected.versions or []),
-      ranges=list(affected.ranges or []),
+  return (await advisories_for_many(session, [normalized_name])).get(normalized_name, [])
+
+
+async def advisories_for_many(session: AsyncSession, normalized_names: list[str]) -> dict[str, list[Affecting]]:
+  """Advisories of several projects at once.
+
+  Args:
+    session: The database session.
+    normalized_names: The projects.
+
+  Returns:
+    The advisories by project (projects without any are left out), each list by id.
+  """
+  found: dict[str, list[Affecting]] = {}
+  for start in range(0, len(normalized_names), 500):
+    query = (
+      sa.select(OsvAffected, OsvAdvisory)
+      .join(OsvAdvisory, OsvAffected.advisory_id == OsvAdvisory.id)
+      .where(OsvAffected.normalized_name.in_(normalized_names[start : start + 500]))
+      .order_by(OsvAdvisory.id)
     )
-    for affected, advisory in (await session.execute(query)).all()
-  ]
+    for affected, advisory in (await session.execute(query)).all():
+      found.setdefault(affected.normalized_name, []).append(
+        Affecting(
+          id=advisory.id,
+          summary=advisory.summary,
+          aliases=list(advisory.aliases or []),
+          malicious=advisory.malicious,
+          versions=frozenset(affected.versions or []),
+          ranges=list(affected.ranges or []),
+        )
+      )
+  return found

@@ -27,6 +27,8 @@ server:
   # optional (public read mode only): stored files are answered with a 302 to this URL, where the reverse proxy
   # serves storage.path (local/ and cache/); downloads are still counted
   # public_files_url: /files-direct
+  # granian worker processes (scripts/serve.sh, container); serving pages is CPU-bound, more workers serve more clients
+  workers: 4
 
 index:
   # public: anyone may read the index; authenticated: pip/uv need an API key (HTTP Basic, any username)

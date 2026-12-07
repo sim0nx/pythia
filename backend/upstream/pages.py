@@ -1,12 +1,15 @@
 """Parsing upstream Simple API pages (JSON preferred, HTML fallback) into one stored shape.
 
 A parsed page is a JSON-serialisable dict:
-`{'name', 'status', 'status_reason', 'versions', 'files': [{'filename', 'url', 'hashes', 'requires_python', 'yanked',
-'upload_time', 'size', 'metadata_sha256', 'has_metadata', 'provenance'}]}` with absolute URLs. Files without a sha256
+`{'name', 'status', 'status_reason', 'versions', 'latest', 'files': [{'filename', 'url', 'hashes', 'requires_python', 'yanked',
+'upload_time', 'size', 'metadata_sha256', 'has_metadata', 'provenance', 'version'}]}` with absolute URLs.
+Everything derived from a file (its `version` from the filename, `upload_time` in the API's format) is computed here,
+once per fetched page, so serving a stored page never parses filenames or dates. Files without a sha256
 are left out: they could not be verified (D3) nor addressed in `/files/cache/`.
 """
 
 import datetime as dt
+import functools
 import html.parser
 import json
 import logging
@@ -22,6 +25,8 @@ from backend.index.negotiation import JSON_V1
 logger = logging.getLogger(__name__)
 
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
+# the API's own upload-time format (pypi.org sends exactly this): kept as it is, no parsing
+CANONICAL_TIME = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$')
 LEGACY_FILENAME = re.compile(r'^(?P<name>.+?)-(?P<version>[0-9][^-]*?)(?:\.tar\.gz|\.tar\.bz2|\.tar\.xz|\.zip|\.tgz|\.egg|\.exe|\.msi|\.rpm|-.*)$')
 
 
@@ -38,6 +43,17 @@ def version_of(filename: str) -> str | None:
   Returns:
     The normalized version, or None if it cannot be determined.
   """
+  # fast path (a page lists thousands of files of a few hundred versions): the version part of a wheel or sdist name,
+  # normalized once per distinct text; anything unusual takes the full parse below
+  if filename.endswith('.whl'):
+    parts = filename[:-4].split('-')
+    candidate = parts[1] if len(parts) in {5, 6} else None
+  elif filename.endswith('.tar.gz'):
+    candidate = filename[:-7].rpartition('-')[2]
+  else:
+    candidate = None
+  if candidate is not None and (normalized := _normalized(candidate)) is not None:
+    return normalized
   try:
     if filename.endswith('.whl'):
       return str(utils.parse_wheel_filename(filename)[1])
@@ -52,6 +68,28 @@ def version_of(filename: str) -> str | None:
     return str(Version(match.group('version')))
   except InvalidVersion:
     return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _normalized(version: str) -> str | None:
+  try:
+    return str(Version(version))
+  except InvalidVersion:
+    return None
+
+
+def _absolute(url: str, base_url: str) -> str:
+  url = url.split('#', 1)[0]
+  return url if url.startswith(('https://', 'http://')) else urllib.parse.urljoin(base_url, url)
+
+
+def _api_time(value: object) -> str | None:
+  if not isinstance(value, str):
+    return None
+  if CANONICAL_TIME.match(value) is not None:
+    return value
+  parsed = upload_time(value)
+  return format_upload_time(parsed) if parsed is not None else None
 
 
 def _metadata_hash(value: object) -> tuple[bool, str | None]:
@@ -73,19 +111,19 @@ def _file(entry: dict[str, Any], base_url: str) -> dict[str, Any] | None:
   has_metadata, metadata_sha256 = _metadata_hash(entry.get('core-metadata', entry.get('dist-info-metadata', False)))
   yanked = entry.get('yanked', False)
   size = entry.get('size')
-  upload_time = entry.get('upload-time')
   provenance = entry.get('provenance')
   return {
     'filename': filename,
-    'url': urllib.parse.urljoin(base_url, url.split('#', 1)[0]),
+    'url': _absolute(url, base_url),
     'hashes': {key: str(value).lower() for key, value in hashes.items() if isinstance(value, str)},
     'requires_python': entry.get('requires-python') if isinstance(entry.get('requires-python'), str) else None,
     'yanked': yanked if isinstance(yanked, (bool, str)) else bool(yanked),
-    'upload_time': upload_time if isinstance(upload_time, str) else None,
+    'upload_time': _api_time(entry.get('upload-time')),
     'size': size if isinstance(size, int) else None,
     'has_metadata': has_metadata,
     'metadata_sha256': metadata_sha256,
-    'provenance': urllib.parse.urljoin(base_url, provenance) if isinstance(provenance, str) else None,
+    'provenance': _absolute(provenance, base_url) if isinstance(provenance, str) else None,
+    'version': version_of(filename),
   }
 
 
@@ -99,7 +137,7 @@ def _status(value: object) -> tuple[str, str | None]:
 
 
 def _versions(files: list[dict[str, Any]], listed: object) -> list[str]:
-  values = {str(item) for item in listed} if isinstance(listed, list) else {version for item in files if (version := version_of(item['filename'])) is not None}
+  values = {str(item) for item in listed} if isinstance(listed, list) else {item['version'] for item in files if item['version'] is not None}
 
   def order(value: str) -> tuple[int, Version | str]:
     try:
@@ -108,6 +146,28 @@ def _versions(files: list[dict[str, Any]], listed: object) -> list[str]:
       return (1, value)
 
   return sorted(values, key=order)
+
+
+def latest(versions: list[str]) -> str | None:
+  """The newest final release of a sorted version list (the newest pre-release if there is none).
+
+  Args:
+    versions: Versions, oldest first.
+
+  Returns:
+    The version, or None for an empty list.
+  """
+  for value in reversed(versions):
+    try:
+      if not Version(value).is_prerelease:
+        return value
+    except InvalidVersion:
+      continue
+  return versions[-1] if versions else None
+
+
+def _page(name: str, status: str, reason: str | None, versions: list[str], files: list[dict[str, Any]]) -> dict[str, Any]:
+  return {'name': name, 'status': status, 'status_reason': reason, 'versions': versions, 'latest': latest(versions), 'files': files}
 
 
 def parse_json(body: bytes, base_url: str, name: str) -> dict[str, Any]:
@@ -135,7 +195,7 @@ def parse_json(body: bytes, base_url: str, name: str) -> dict[str, Any]:
   if skipped:
     logger.info('upstream page of %s: %d files without sha256 left out', name, skipped)
   status, reason = _status(data.get('project-status'))
-  return {'name': name, 'status': status, 'status_reason': reason, 'versions': _versions(files, data.get('versions')), 'files': files}
+  return _page(name, status, reason, _versions(files, data.get('versions')), files)
 
 
 class _LinkParser(html.parser.HTMLParser):
@@ -207,7 +267,7 @@ def parse_html(body: bytes, base_url: str, name: str) -> dict[str, Any]:
   status = parser.meta.get('pypi:project-status')
   marker = {'status': status, 'reason': parser.meta.get('pypi:project-status-reason')} if status is not None else None
   status_value, reason = _status(marker)
-  return {'name': name, 'status': status_value, 'status_reason': reason, 'versions': _versions(files, None), 'files': files}
+  return _page(name, status_value, reason, _versions(files, None), files)
 
 
 def parse(body: bytes, content_type: str, base_url: str, name: str) -> dict[str, Any]:
@@ -244,3 +304,30 @@ def upload_time(value: str | None) -> dt.datetime | None:
   except ValueError:
     return None
   return parsed.replace(tzinfo=dt.UTC) if parsed.tzinfo is None else parsed.astimezone(dt.UTC)
+
+
+def format_upload_time(value: dt.datetime) -> str:
+  """An upload time in the Simple API's format (`yyyy-mm-ddThh:mm:ss.ffffffZ`).
+
+  Args:
+    value: An aware datetime.
+
+  Returns:
+    The text.
+  """
+  return value.astimezone(dt.UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+
+
+def current(entry: dict[str, Any]) -> dict[str, Any]:
+  """A stored file entry in the current shape (pages stored before `version` existed are completed on the fly).
+
+  Args:
+    entry: A file entry of a stored page.
+
+  Returns:
+    The entry, with `version` and a normalized `upload_time`.
+  """
+  if 'version' in entry:
+    return entry
+  uploaded = upload_time(entry['upload_time'])
+  return entry | {'version': version_of(entry['filename']), 'upload_time': format_upload_time(uploaded) if uploaded is not None else None}

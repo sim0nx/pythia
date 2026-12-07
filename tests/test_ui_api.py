@@ -43,11 +43,13 @@ async def test_external_images_switch_the_csp(settings: Settings, tmp_path: path
       admin = await make_key(session, await make_user(session, 'root@example.org', BuiltinRole.ADMIN))
       user = await make_key(session, await make_user(session, 'user@example.org'))
     assert "img-src 'self';" in (await client.get('/')).headers['content-security-policy']
+    assert (await client.get('/api/v1/instance')).json()['allow_external_images'] is False
     assert (await client.put('/api/v1/settings/ui', json={'allow_external_images': True}, headers=bearer(user))).status_code == 403
     saved = await client.put('/api/v1/settings/ui', json={'allow_external_images': True}, headers=bearer(admin))
 
     assert saved.json() == {'allow_external_images': True}
     assert "img-src 'self' https:;" in (await client.get('/project/x/')).headers['content-security-policy']
+    assert (await client.get('/api/v1/instance')).json()['allow_external_images'] is True
     assert (await client.get('/api/v1/settings/ui', headers=bearer(admin))).json() == {'allow_external_images': True}
     assert (await client.put('/api/v1/settings/ui', json={'other': 1}, headers=bearer(admin))).status_code == 422
   await app.state.database.dispose()

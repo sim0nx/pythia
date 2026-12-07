@@ -1,11 +1,13 @@
 """Upstream cache administration (`cache.manage`): overview, eviction rules (D5), preview, run-now, pins, purge."""
 
+import dataclasses
 import datetime as dt
 from typing import Annotated
 
 import fastapi
 import pydantic
 import sqlalchemy as sa
+from sqlalchemy import orm
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
@@ -17,7 +19,8 @@ from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import UpstreamFile, UpstreamProject
 from backend.index import names
-from backend.services import eviction
+from backend.services import cache_report, eviction
+from backend.services.cache_report import ProjectReport
 from backend.services.eviction import EvictionCandidate, EvictionRules
 
 router = fastapi.APIRouter(tags=['cache'])
@@ -36,6 +39,16 @@ class CacheProject(pydantic.BaseModel):
     bytes: Their size.
     last_download_at: Latest download of a cached file.
     last_requested_at: Latest request for its page.
+    status: Upstream status marker (active, archived, quarantined, deprecated).
+    latest_version: Newest upstream release.
+    versions: Cached versions, oldest first.
+    outdated: The newest cached version is older than `latest_version`.
+    licenses: License groups of the analysed cached files (D81).
+    pending: Cached files not analysed yet (`pythia cache analyse`).
+    advisories: OSV advisories affecting a cached version.
+    malicious: One of them is a `MAL-*` advisory.
+    yanked: Cached versions yanked upstream.
+    requests: Downloads from the cache in the statistics period.
   """
 
   name: str
@@ -45,6 +58,16 @@ class CacheProject(pydantic.BaseModel):
   bytes: int
   last_download_at: dt.datetime | None
   last_requested_at: dt.datetime | None
+  status: str | None
+  latest_version: str | None
+  versions: list[str]
+  outdated: bool
+  licenses: list[str]
+  pending: int
+  advisories: int
+  malicious: bool
+  yanked: int
+  requests: int
 
 
 class CacheOverview(pydantic.BaseModel):
@@ -116,7 +139,10 @@ async def overview(session: DbSession, _manager: CacheManager) -> CacheOverview:
     )
     .outerjoin(UpstreamFile, UpstreamFile.project_id == UpstreamProject.id)
     .group_by(UpstreamProject.id)
+    .options(orm.defer(UpstreamProject.page))  # megabytes per project, not needed here
   )
+  rows = list(await session.execute(query))
+  summaries = await cache_report.summaries(session, [row for row, *_ in rows])
   projects = [
     CacheProject(
       name=row.normalized_name,
@@ -126,8 +152,11 @@ async def overview(session: DbSession, _manager: CacheManager) -> CacheOverview:
       bytes=int(size or 0),
       last_download_at=last_download,
       last_requested_at=row.last_requested_at,
+      status=row.status,
+      latest_version=row.latest_version,
+      **dataclasses.asdict(summaries[row.id]),
     )
-    for row, files, size, last_download in await session.execute(query)
+    for row, files, size, last_download in rows
   ]
   projects.sort(key=lambda item: (not item.pinned and item.files == 0, -item.bytes, item.name))
   return CacheOverview(
@@ -208,6 +237,26 @@ async def _project(session: DbSession, name: str) -> UpstreamProject:
   if row is None:
     raise Problem(404, 'Not in the cache', f'no upstream project {name!r} is known')
   return row
+
+
+@router.get('/cache/projects/{project}')
+async def project_report(project: str, session: DbSession, _manager: CacheManager) -> ProjectReport:
+  """What is in use of one upstream project: versions, licenses, advisories, requests, dependencies (D79).
+
+  Args:
+    project: The name.
+    session: The database session.
+    _manager: Requires `cache.manage`.
+
+  Returns:
+    The report.
+  """
+  row = await session.scalar(
+    sa.select(UpstreamProject).where(UpstreamProject.normalized_name == names.normalize(project)).options(orm.defer(UpstreamProject.page))
+  )
+  if row is None:
+    raise Problem(404, 'Not in the cache', f'no upstream project {project!r} is known')
+  return await cache_report.report(session, row)
 
 
 @router.put('/cache/projects/{project}/pin')

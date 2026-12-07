@@ -1,1 +1,0 @@
-import{l as e,u as t,xi as n}from"./index-BUro5EF_.js";function r(){return n(t)}function i(t){return n(e)}export{r as n,i as t};

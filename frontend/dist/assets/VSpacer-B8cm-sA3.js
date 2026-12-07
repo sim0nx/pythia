@@ -1,1 +1,0 @@
-import{o as e}from"./transitions-CbovS_kL.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

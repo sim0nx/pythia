@@ -12,7 +12,7 @@ from backend.auth.permissions import ALL_GLOBAL_PERMISSIONS, BuiltinRole, Global
 from backend.auth.principal import Principal
 from backend.db.models import AuditEvent, User, UserStatus
 from backend.services import users as user_service
-from tests.conftest import STRONG_PASSWORD, act_as, make_user
+from tests.conftest import STRONG_PASSWORD, act_as, make_service_account, make_user
 
 pytestmark = pytest.mark.anyio
 
@@ -149,6 +149,29 @@ async def test_user_manager_cannot_escalate(app: fastapi.FastAPI, client: httpx2
   assert ok.status_code == 201
 
 
+async def test_user_manager_cannot_escalate_through_service_accounts(app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  admin = await make_user(db, 'admin@example.org', BuiltinRole.ADMIN)
+  await user_service.create_role(db, _principal_of(admin), name='managers', description='', permissions={GlobalPermission.USER_MANAGE})
+  await db.commit()
+  root_ci = await make_service_account(db, 'root-ci', BuiltinRole.ADMIN)
+  act_as(app, await make_user(db, 'manager@example.org', 'managers'))
+  admin_role = await _role_id(client, 'admin')
+
+  responses = (
+    await client.post('/api/v1/service-accounts', json={'name': 'sneaky', 'role_ids': [admin_role]}),
+    await client.post('/api/v1/service-accounts', json={'name': 'sneaky', 'role_ids': [await _role_id(client, 'uploader')]}),
+    await client.patch(f'/api/v1/service-accounts/{root_ci.id}', json={'role_ids': []}),
+    await client.patch(f'/api/v1/service-accounts/{root_ci.id}', json={'status': 'disabled'}),
+    await client.post(f'/api/v1/service-accounts/{root_ci.id}/api-keys', json={'name': 'takeover', 'expires_in_days': 1}),
+    await client.delete(f'/api/v1/service-accounts/{root_ci.id}'),
+  )
+
+  for response in responses:
+    assert response.status_code == 403, response.text
+  plain = await client.post('/api/v1/service-accounts', json={'name': 'plain'})
+  assert (plain.status_code, plain.json()['roles']) == (201, [])
+
+
 @pytest.mark.usefixtures('admin')
 async def test_roles_crud_and_builtin_protection(client: httpx2.AsyncClient) -> None:
   created = await client.post('/api/v1/roles', json={'name': 'auditors', 'description': 'read audit', 'permissions': ['audit.read']})
@@ -168,7 +191,7 @@ async def test_roles_crud_and_builtin_protection(client: httpx2.AsyncClient) -> 
 
   assert (await client.delete(f'/api/v1/roles/{role_id}')).status_code == 204
   roles = {role['name']: role for role in (await client.get('/api/v1/roles')).json()}
-  assert set(roles) == {'admin', 'publisher', 'user'}
+  assert set(roles) == {'admin', 'publisher', 'user', 'uploader'}
   assert all(role['builtin'] for role in roles.values())
   assert roles['publisher']['permissions'] == ['project.create']
   assert roles['user']['permissions'] == []
@@ -193,6 +216,7 @@ async def test_permission_catalog(client: httpx2.AsyncClient) -> None:
     'project.create',
     'project.claim',
     'project.manage_any',
+    'project.upload_any',
     'cache.manage',
     'policy.manage',
     'user.manage',

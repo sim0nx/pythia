@@ -1,1 +1,0 @@
-import{Ti as e,l as t,u as n}from"./index-DvGRmi4I.js";function r(){return e(n)}function i(n){return e(t)}export{r as n,i as t};

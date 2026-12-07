@@ -527,7 +527,8 @@ export default {
     },
     serviceAccounts: {
       title: 'Service accounts',
-      intro: 'Non-human accounts for CI and automation. They have no global permissions; make them members of projects (Manage tab of a project) or of groups.',
+      intro:
+        'Non-human accounts for CI and automation. Give them global roles (e.g. uploader for a shared CI job that publishes every project), or make them members of projects (Manage tab of a project) or of groups.',
       create: 'New service account',
       name: 'Name',
       description: 'Description',
@@ -542,6 +543,9 @@ export default {
       keys: 'API keys of {name}',
       newKey: 'New API key',
       nameHint: 'Lower-case letters, digits, ".", "_" and "-". Cannot be changed later.',
+      roles: 'Global roles',
+      rolesHint: 'uploader: create projects and upload to every project, without becoming a member. Without roles: only projects it is a member of.',
+      projectRolesOnly: 'Project roles only',
     },
     groups: {
       title: 'Groups',
@@ -712,6 +716,7 @@ export default {
     project_create: 'Create projects',
     project_claim: 'Claim upstream names',
     project_manage_any: 'Manage any project',
+    project_upload_any: 'Upload to any project',
     cache_manage: 'Manage the cache',
     policy_manage: 'Manage upstream policies',
     user_manage: 'Manage users',

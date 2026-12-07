@@ -9,8 +9,8 @@ import pydantic
 import sqlalchemy as sa
 
 from backend.api import state as app_state
-from backend.api.v1.schemas import Description, Identifier, Strict
-from backend.auth.permissions import GlobalPermission
+from backend.api.v1.schemas import Description, Identifier, RoleRef, Strict
+from backend.auth.permissions import GlobalPermission, expand
 from backend.auth.principal import CurrentPrincipal, Principal, require, require_session
 from backend.db.engine import DbSession
 from backend.db.models import ApiKey, ServiceAccount, ServiceAccountStatus
@@ -131,10 +131,12 @@ class ServiceAccountCreate(Strict):
   Attributes:
     name: Unique name.
     description: What it is used for.
+    role_ids: Global roles (e.g. uploader for a shared CI job that uploads to every project).
   """
 
   name: Identifier
   description: Description = ''
+  role_ids: list[uuid.UUID] = pydantic.Field(default_factory=list)
 
 
 class ServiceAccountUpdate(Strict):
@@ -143,10 +145,12 @@ class ServiceAccountUpdate(Strict):
   Attributes:
     description: New description.
     status: Disable to stop all its keys.
+    role_ids: New global roles; None = unchanged.
   """
 
   description: Description | None = None
   status: ServiceAccountStatus | None = None
+  role_ids: list[uuid.UUID] | None = None
 
 
 class ServiceAccountOut(pydantic.BaseModel):
@@ -159,6 +163,8 @@ class ServiceAccountOut(pydantic.BaseModel):
     status: Active or disabled.
     created_at: When it was created.
     last_seen_at: Last authenticated request.
+    roles: Global roles.
+    permissions: Effective global permissions (from the roles).
   """
 
   id: uuid.UUID
@@ -167,6 +173,8 @@ class ServiceAccountOut(pydantic.BaseModel):
   status: ServiceAccountStatus
   created_at: dt.datetime
   last_seen_at: dt.datetime | None
+  roles: list[RoleRef]
+  permissions: list[GlobalPermission]
 
   @classmethod
   def of(cls, row: ServiceAccount) -> 'ServiceAccountOut':
@@ -178,7 +186,16 @@ class ServiceAccountOut(pydantic.BaseModel):
     Returns:
       The API representation.
     """
-    return cls.model_validate(row, from_attributes=True)
+    return cls(
+      id=row.id,
+      name=row.name,
+      description=row.description,
+      status=row.status,
+      created_at=row.created_at,
+      last_seen_at=row.last_seen_at,
+      roles=[RoleRef(id=role.id, name=role.name) for role in sorted(row.roles, key=lambda role: role.name)],
+      permissions=sorted(expand(row.global_permissions)),
+    )
 
 
 class KeyPolicy(pydantic.BaseModel):
@@ -319,7 +336,7 @@ async def list_service_accounts(session: DbSession, _actor: UserManager) -> list
 
 @router.post('/service-accounts', status_code=201)
 async def create_service_account(body: ServiceAccountCreate, session: DbSession, actor: UserManager) -> ServiceAccountOut:
-  """Create a service account (give it project roles on the project pages).
+  """Create a service account: global roles here (e.g. uploader), project roles on the project pages.
 
   Args:
     body: The new service account.
@@ -329,7 +346,7 @@ async def create_service_account(body: ServiceAccountCreate, session: DbSession,
   Returns:
     The service account.
   """
-  return ServiceAccountOut.of(await key_service.create_service_account(session, actor, name=body.name, description=body.description))
+  return ServiceAccountOut.of(await key_service.create_service_account(session, actor, name=body.name, description=body.description, role_ids=body.role_ids))
 
 
 @router.get('/service-accounts/{account_id}')
@@ -348,32 +365,36 @@ async def get_service_account(account_id: uuid.UUID, session: DbSession, _actor:
 
 
 @router.patch('/service-accounts/{account_id}')
-async def update_service_account(account_id: uuid.UUID, body: ServiceAccountUpdate, session: DbSession, _actor: UserManager) -> ServiceAccountOut:
-  """Change a service account (disable it to stop all its keys).
+async def update_service_account(account_id: uuid.UUID, body: ServiceAccountUpdate, session: DbSession, actor: UserManager) -> ServiceAccountOut:
+  """Change a service account (disable it to stop all its keys; global roles).
 
   Args:
     account_id: The service account.
     body: The changes.
     session: The database session.
-    _actor: A user manager.
+    actor: A user manager.
 
   Returns:
     The service account.
   """
   account = await key_service.get_service_account(session, account_id)
-  return ServiceAccountOut.of(await key_service.update_service_account(session, account, description=body.description, status=body.status))
+  return ServiceAccountOut.of(
+    await key_service.update_service_account(session, actor, account, description=body.description, status=body.status, role_ids=body.role_ids)
+  )
 
 
 @router.delete('/service-accounts/{account_id}', status_code=204)
-async def delete_service_account(account_id: uuid.UUID, session: DbSession, _actor: UserManager) -> None:
+async def delete_service_account(account_id: uuid.UUID, session: DbSession, actor: UserManager) -> None:
   """Delete a service account and its keys.
 
   Args:
     account_id: The service account.
     session: The database session.
-    _actor: A user manager.
+    actor: A user manager (holding at least the account's permissions).
   """
-  await key_service.delete_service_account(session, await key_service.get_service_account(session, account_id))
+  account = await key_service.get_service_account(session, account_id)
+  key_service.ensure_can_manage_account(actor, account)
+  await key_service.delete_service_account(session, account)
 
 
 @router.get('/service-accounts/{account_id}/api-keys')
@@ -410,6 +431,7 @@ async def create_service_account_key(
   """
   require_session(actor)
   account = await key_service.get_service_account(session, account_id)
+  key_service.ensure_can_manage_account(actor, account)  # a key carries the account's permissions
   row, token = await key_service.create_for_service_account(
     session, account, name=body.name, expires_in_days=body.expires_in_days, projects=body.projects, settings=app_state.settings(request).api_keys
   )

@@ -314,6 +314,23 @@ async def test_service_account_lifecycle(client: httpx2.AsyncClient, anonymous: 
   assert await db.scalar(sa.select(sa.func.count()).select_from(ApiKey)) == 0
 
 
+async def test_service_account_roles(client: httpx2.AsyncClient, anonymous: httpx2.AsyncClient, admin_session: str) -> None:
+  roles = {role['name']: role['id'] for role in (await client.get('/api/v1/roles')).json()}
+  created = await client.post('/api/v1/service-accounts', json={'name': 'shared-ci', 'role_ids': [roles['uploader']]}, headers=csrf(admin_session))
+  assert created.status_code == 201
+  body = created.json()
+  assert ([role['name'] for role in body['roles']], body['permissions']) == (['uploader'], ['project.create', 'project.upload_any'])
+  token = (await client.post(f'/api/v1/service-accounts/{body["id"]}/api-keys', json={'name': 'ci', 'expires_in_days': 1}, headers=csrf(admin_session))).json()[
+    'token'
+  ]
+
+  async with anonymous:
+    assert (await anonymous.post('/api/v1/projects', json={'name': 'made-by-ci'}, headers=bearer(token))).status_code == 201
+    cleared = await client.patch(f'/api/v1/service-accounts/{body["id"]}', json={'role_ids': []}, headers=csrf(admin_session))
+    assert (cleared.json()['roles'], cleared.json()['permissions']) == ([], [])
+    assert (await anonymous.post('/api/v1/projects', json={'name': 'made-again'}, headers=bearer(token))).status_code == 403
+
+
 async def test_service_account_keys_need_a_browser_session(client: httpx2.AsyncClient, anonymous: httpx2.AsyncClient, admin_session: str) -> None:
   admin_key = (await create_key(client, admin_session)).json()['token']
   account_id = (await client.post('/api/v1/service-accounts', json={'name': 'ci'}, headers=csrf(admin_session))).json()['id']

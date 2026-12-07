@@ -159,6 +159,31 @@ async def test_group_role_applies_to_members(client: httpx2.AsyncClient, publish
   assert (row.uploaded_by_label, row.uploaded_by_service_account_id) == ('ci', account.id)
 
 
+async def test_uploader_service_account_uploads_everywhere(client: httpx2.AsyncClient, publisher: str, db: AsyncSession) -> None:
+  # a shared CI job: built-in role uploader (project.create + project.upload_any)
+  assert (await upload(client, publisher, wheel(version='1.0'))).status_code == 200
+  ci = await make_key(db, await make_service_account(db, 'ci', BuiltinRole.UPLOADER))
+
+  assert (await upload(client, ci, wheel(version='2.0'))).status_code == 200  # someone else's project
+  assert (await upload(client, ci, wheel('fresh', '1.0'))).status_code == 200  # a new project
+  fresh = await project_named(db, 'fresh')
+  assert await db.scalar(sa.select(sa.func.count()).select_from(ProjectMember).where(ProjectMember.project_id == fresh.id)) == 0  # not a member
+
+  # upload only: no yank, no delete
+  assert (await client.put('/api/v1/projects/demo/releases/1.0/yank', json={}, headers={'Authorization': f'Bearer {ci}'})).status_code == 403
+  assert (await client.delete('/api/v1/projects/fresh', headers={'Authorization': f'Bearer {ci}'})).status_code == 403
+
+
+async def test_uploader_key_limited_to_projects(client: httpx2.AsyncClient, publisher: str, db: AsyncSession) -> None:
+  assert (await upload(client, publisher, wheel(version='1.0'))).status_code == 200
+  plain = await make_key(db, await make_service_account(db, 'plain'))
+  limited = await make_key(db, await make_service_account(db, 'limited', BuiltinRole.UPLOADER), projects=['demo'])
+
+  assert (await upload(client, plain, wheel(version='2.0'))).status_code == 403  # no role: only projects it is a member of
+  assert (await upload(client, limited, wheel(version='2.0'))).status_code == 200
+  assert (await upload(client, limited, wheel('other', '1.0'))).status_code == 403  # outside the key's projects
+
+
 async def test_manage_any_may_upload_everywhere(client: httpx2.AsyncClient, publisher: str, db: AsyncSession) -> None:
   assert (await upload(client, publisher, wheel(version='1.0'))).status_code == 200
   admin_token = await make_key(db, await make_user(db, 'root@example.org', BuiltinRole.ADMIN))

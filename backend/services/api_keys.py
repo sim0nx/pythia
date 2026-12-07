@@ -11,10 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.problems import Problem
 from backend.auth import api_keys
-from backend.auth.permissions import GlobalPermission
+from backend.auth.permissions import GlobalPermission, expand
 from backend.auth.principal import Principal, PrincipalKind
 from backend.db.base import utcnow
-from backend.db.models import ApiKey, ServiceAccount, ServiceAccountStatus, User
+from backend.db.models import ApiKey, Role, ServiceAccount, ServiceAccountRole, ServiceAccountStatus, User
 from backend.services import users as user_service
 from backend.settings import ApiKeySettings
 
@@ -74,7 +74,7 @@ async def create_for_service_account(
   settings: ApiKeySettings,
   projects: list[str] | None = None,
 ) -> tuple[ApiKey, str]:
-  """Create a key for a service account (its access comes from project roles).
+  """Create a key for a service account (its access comes from its global and project roles).
 
   Args:
     session: The database session.
@@ -184,7 +184,36 @@ async def get_service_account(session: AsyncSession, account_id: uuid.UUID) -> S
   return account
 
 
-async def create_service_account(session: AsyncSession, actor: Principal, *, name: str, description: str) -> ServiceAccount:
+def ensure_can_manage_account(actor: Principal, account: ServiceAccount) -> None:
+  """A user manager must not take over a service account that is more privileged than themselves.
+
+  Creating a key for it, changing or deleting it would hand over (or tamper with) those privileges.
+
+  Args:
+    actor: The manager.
+    account: The service account.
+
+  Raises:
+    Problem: 403 if the account holds global permissions the actor lacks.
+  """
+  if not expand(account.global_permissions) <= actor.permissions:
+    raise Problem(403, 'Permission denied', 'the service account holds permissions you do not have')
+
+
+def _set_roles(account: ServiceAccount, roles: list[Role]) -> None:
+  wanted = {role.id: role for role in roles}
+  for assignment in list(account.role_assignments):
+    if assignment.role_id not in wanted:
+      account.role_assignments.remove(assignment)
+  existing = {assignment.role_id for assignment in account.role_assignments}
+  for role_id, role in wanted.items():
+    if role_id not in existing:
+      account.role_assignments.append(ServiceAccountRole(role_id=role.id, role=role))
+
+
+async def create_service_account(
+  session: AsyncSession, actor: Principal, *, name: str, description: str, role_ids: list[uuid.UUID] | None = None
+) -> ServiceAccount:
   """Create a service account.
 
   Args:
@@ -192,35 +221,56 @@ async def create_service_account(session: AsyncSession, actor: Principal, *, nam
     actor: Who creates it.
     name: Unique name.
     description: What it is used for.
+    role_ids: Global roles (e.g. uploader for a shared CI job); nobody grants more than they hold.
 
   Returns:
     The service account.
 
   Raises:
-    Problem: 409 for a taken name.
+    Problem: 403 when granting more than the actor holds, 409 for a taken name.
   """
+  roles = await user_service.get_roles(session, role_ids or [])
+  user_service.ensure_can_grant(actor, (permission for role in roles for permission in role.permissions))
   if await session.scalar(sa.select(ServiceAccount).where(ServiceAccount.name == name)) is not None:
     raise Problem(409, 'Conflict', 'a service account with this name exists')
   account = ServiceAccount(name=name, description=description, created_by=actor.id if actor.kind == PrincipalKind.USER else None)
+  _set_roles(account, roles)
   session.add(account)
   await session.flush()
+  await session.refresh(account, ['role_assignments'])  # loaded now, never lazily outside the async context
   return account
 
 
 async def update_service_account(
-  session: AsyncSession, account: ServiceAccount, *, description: str | None, status: ServiceAccountStatus | None
+  session: AsyncSession,
+  actor: Principal,
+  account: ServiceAccount,
+  *,
+  description: str | None,
+  status: ServiceAccountStatus | None,
+  role_ids: list[uuid.UUID] | None = None,
 ) -> ServiceAccount:
-  """Change description or status (disabled accounts' keys stop working).
+  """Change description, status (disabled accounts' keys stop working) or global roles.
 
   Args:
     session: The database session.
+    actor: Who changes it.
     account: The service account.
     description: New description.
     status: New status.
+    role_ids: New global roles; None = unchanged.
 
   Returns:
     The service account.
+
+  Raises:
+    Problem: 403 when the account or the new roles hold more than the actor.
   """
+  ensure_can_manage_account(actor, account)
+  if role_ids is not None:
+    roles = await user_service.get_roles(session, role_ids)
+    user_service.ensure_can_grant(actor, (permission for role in roles for permission in role.permissions))
+    _set_roles(account, roles)
   if description is not None:
     account.description = description
   if status is not None:

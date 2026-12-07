@@ -1899,7 +1899,7 @@ export interface paths {
     put?: never
     /**
      * Create Service Account
-     * @description Create a service account (give it project roles on the project pages).
+     * @description Create a service account: global roles here (e.g. uploader), project roles on the project pages.
      *
      *     Args:
      *       body: The new service account.
@@ -1945,20 +1945,20 @@ export interface paths {
      *     Args:
      *       account_id: The service account.
      *       session: The database session.
-     *       _actor: A user manager.
+     *       actor: A user manager (holding at least the account's permissions).
      */
     delete: operations['delete_service_account_api_v1_service_accounts__account_id__delete']
     options?: never
     head?: never
     /**
      * Update Service Account
-     * @description Change a service account (disable it to stop all its keys).
+     * @description Change a service account (disable it to stop all its keys; global roles).
      *
      *     Args:
      *       account_id: The service account.
      *       body: The changes.
      *       session: The database session.
-     *       _actor: A user manager.
+     *       actor: A user manager.
      *
      *     Returns:
      *       The service account.
@@ -3345,13 +3345,23 @@ export interface components {
      *       PROJECT_CREATE: Create new local projects.
      *       PROJECT_CLAIM: Create a local project whose name exists upstream.
      *       PROJECT_MANAGE_ANY: Owner rights on every project.
+     *       PROJECT_UPLOAD_ANY: Upload to every project (e.g. a shared CI service account), nothing else.
      *       CACHE_MANAGE: Eviction, pins, purge.
      *       POLICY_MANAGE: Upstream allow/deny, minimum age, OSV.
      *       USER_MANAGE: Users, roles, groups, service accounts.
      *       AUDIT_READ: Read the audit log.
      * @enum {string}
      */
-    GlobalPermission: 'admin' | 'project.create' | 'project.claim' | 'project.manage_any' | 'cache.manage' | 'policy.manage' | 'user.manage' | 'audit.read'
+    GlobalPermission:
+      | 'admin'
+      | 'project.create'
+      | 'project.claim'
+      | 'project.manage_any'
+      | 'project.upload_any'
+      | 'cache.manage'
+      | 'policy.manage'
+      | 'user.manage'
+      | 'audit.read'
     /**
      * GroupCreate
      * @description New group.
@@ -4569,6 +4579,7 @@ export interface components {
      *     Attributes:
      *       name: Unique name.
      *       description: What it is used for.
+     *       role_ids: Global roles (e.g. uploader for a shared CI job that uploads to every project).
      */
     ServiceAccountCreate: {
       /**
@@ -4578,6 +4589,8 @@ export interface components {
       description: string
       /** Name */
       name: string
+      /** Role Ids */
+      role_ids?: string[]
     }
     /**
      * ServiceAccountOut
@@ -4590,6 +4603,8 @@ export interface components {
      *       status: Active or disabled.
      *       created_at: When it was created.
      *       last_seen_at: Last authenticated request.
+     *       roles: Global roles.
+     *       permissions: Effective global permissions (from the roles).
      */
     ServiceAccountOut: {
       /**
@@ -4608,6 +4623,10 @@ export interface components {
       last_seen_at: string | null
       /** Name */
       name: string
+      /** Permissions */
+      permissions: components['schemas']['GlobalPermission'][]
+      /** Roles */
+      roles: components['schemas']['RoleRef'][]
       status: components['schemas']['ServiceAccountStatus']
     }
     /**
@@ -4627,10 +4646,13 @@ export interface components {
      *     Attributes:
      *       description: New description.
      *       status: Disable to stop all its keys.
+     *       role_ids: New global roles; None = unchanged.
      */
     ServiceAccountUpdate: {
       /** Description */
       description?: string | null
+      /** Role Ids */
+      role_ids?: string[] | null
       status?: components['schemas']['ServiceAccountStatus'] | null
     }
     /**

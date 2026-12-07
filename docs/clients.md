@@ -65,7 +65,7 @@ the username is ignored (use `__token__`). Account passwords are never accepted 
     ```
 
 Create a key in the web UI (Profile, API keys); every valid key may read. For machines that only install, use a key
-of a [service account](access.md#service-accounts-and-api-keys) without project roles.
+of a [service account](access.md#service-accounts-and-api-keys) without roles.
 
 ## Publishing
 

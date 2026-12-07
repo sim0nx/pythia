@@ -8,7 +8,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import orm
 
+from backend.auth.permissions import GlobalPermission
 from backend.db.base import Base, UUIDPrimaryKeyMixin, enum_column, utcnow
+from backend.db.models.user import Role
 
 
 class ServiceAccountStatus(enum.StrEnum):
@@ -33,6 +35,7 @@ class ServiceAccount(UUIDPrimaryKeyMixin, Base):
     created_by: The user who created it.
     created_at: When it was created.
     last_seen_at: Last authenticated request.
+    role_assignments: Global roles of the account (any role, like users).
   """
 
   __tablename__ = 'service_account'
@@ -43,6 +46,45 @@ class ServiceAccount(UUIDPrimaryKeyMixin, Base):
   created_by: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('user.id', ondelete='SET NULL'))
   created_at: orm.Mapped[dt.datetime] = orm.mapped_column(default=utcnow)
   last_seen_at: orm.Mapped[dt.datetime | None]
+
+  role_assignments: orm.Mapped[list['ServiceAccountRole']] = orm.relationship(back_populates='service_account', cascade='all, delete-orphan', lazy='selectin')
+
+  @property
+  def roles(self) -> list[Role]:
+    """Assigned roles.
+
+    Returns:
+      The roles.
+    """
+    return [assignment.role for assignment in self.role_assignments]
+
+  @property
+  def global_permissions(self) -> frozenset[GlobalPermission]:
+    """Union of the permissions of all assigned roles (not expanded).
+
+    Returns:
+      The permissions.
+    """
+    return frozenset(permission for role in self.roles for permission in role.permissions)
+
+
+class ServiceAccountRole(Base):
+  """Assignment of a global role to a service account.
+
+  Attributes:
+    service_account_id: The service account.
+    role_id: The role.
+    service_account: The service account.
+    role: The role.
+  """
+
+  __tablename__ = 'service_account_role'
+
+  service_account_id: orm.Mapped[uuid.UUID] = orm.mapped_column(sa.ForeignKey('service_account.id', ondelete='CASCADE'), primary_key=True)
+  role_id: orm.Mapped[uuid.UUID] = orm.mapped_column(sa.ForeignKey('role.id', ondelete='CASCADE'), primary_key=True, index=True)
+
+  service_account: orm.Mapped[ServiceAccount] = orm.relationship(back_populates='role_assignments')
+  role: orm.Mapped[Role] = orm.relationship(lazy='selectin')
 
 
 class ApiKey(UUIDPrimaryKeyMixin, Base):

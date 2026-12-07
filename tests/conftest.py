@@ -19,7 +19,7 @@ from backend.app import create_app
 from backend.auth.permissions import BuiltinRole
 from backend.auth.principal import Principal, get_principal
 from backend.db.engine import Database
-from backend.db.models import ServiceAccount, User
+from backend.db.models import ServiceAccount, ServiceAccountRole, User
 from backend.paths import BASE_PATH
 from backend.security import secretbox
 from backend.services import api_keys as key_service
@@ -149,9 +149,11 @@ async def make_key(session: AsyncSession, owner: User | ServiceAccount, *, proje
   return token
 
 
-async def make_service_account(session: AsyncSession, name: str) -> ServiceAccount:
-  """Create and commit a service account."""
+async def make_service_account(session: AsyncSession, name: str, *roles: BuiltinRole | str) -> ServiceAccount:
+  """Create and commit a service account with the given (built-in or custom) global roles."""
   account = ServiceAccount(name=name)
+  for role in roles:
+    account.role_assignments.append(ServiceAccountRole(role=await user_service.get_role_by_name(session, str(role))))
   session.add(account)
   await session.commit()
   return account

@@ -1,6 +1,6 @@
 """All models; importing this package registers every table on `Base.metadata` (Alembic autogenerate relies on it)."""
 
-from backend.db.models.api import ApiKey, ServiceAccount, ServiceAccountStatus
+from backend.db.models.api import ApiKey, ServiceAccount, ServiceAccountRole, ServiceAccountStatus
 from backend.db.models.audit import AuditEvent
 from backend.db.models.auth import AuthMethod, LoginThrottle, RecoveryCode, SessionState, TotpCredential, UserSession, WebAuthnCredential
 from backend.db.models.oidc import LinkedVia, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping
@@ -37,6 +37,7 @@ __all__ = [
   'RolePermission',
   'RoleSource',
   'ServiceAccount',
+  'ServiceAccountRole',
   'ServiceAccountStatus',
   'SessionState',
   'Setting',

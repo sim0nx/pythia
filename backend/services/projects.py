@@ -143,7 +143,7 @@ async def member_candidates(session: AsyncSession, query: str, limit: int = 10) 
 
 
 async def allowed_actions(session: AsyncSession, principal: Principal, project: Project) -> frozenset[ProjectAction]:
-  """What the principal may do on a project: project role, `project.manage_any`, limited by an API key's projects.
+  """What the principal may do on a project: project role, `project.manage_any` / `project.upload_any`, limited by an API key's projects.
 
   Args:
     session: The database session.
@@ -158,7 +158,10 @@ async def allowed_actions(session: AsyncSession, principal: Principal, project: 
   if principal.has(GlobalPermission.PROJECT_MANAGE_ANY):
     return ALL_ACTIONS
   role = await project_role(session, principal, project)
-  return PROJECT_ACTIONS[role] if role is not None else frozenset()
+  actions: frozenset[ProjectAction] = PROJECT_ACTIONS[role] if role is not None else frozenset()
+  if principal.has(GlobalPermission.PROJECT_UPLOAD_ANY):
+    actions |= {ProjectAction.UPLOAD}
+  return actions
 
 
 async def ensure_can(session: AsyncSession, principal: Principal, project: Project, action: ProjectAction) -> None:
@@ -306,7 +309,8 @@ async def get_file(session: AsyncSession, project: Project, filename: str) -> Di
 def _owner_member(principal: Principal) -> ProjectMember | None:
   if principal.kind == PrincipalKind.USER:
     return ProjectMember(role=ProjectRole.OWNER, user_id=principal.id)
-  if principal.kind == PrincipalKind.SERVICE_ACCOUNT:
+  # a service account that may upload everywhere (shared CI) does not become a member of the projects it creates
+  if principal.kind == PrincipalKind.SERVICE_ACCOUNT and not principal.has(GlobalPermission.PROJECT_UPLOAD_ANY):
     return ProjectMember(role=ProjectRole.OWNER, service_account_id=principal.id)
   return None
 
@@ -328,6 +332,8 @@ async def _ensure_free_upstream(session: AsyncSession, principal: Principal, ups
 
 async def create_project(session: AsyncSession, principal: Principal, name: str, upstream: UpstreamClient) -> Project:
   """Create a local project (also an empty pre-registration); the creator becomes its owner (D19).
+
+  Except a service account holding `project.upload_any`: it gets no membership (people are added as owners later).
 
   A name that exists upstream needs `project.claim` (D23); if upstream cannot be asked, creation is refused (D53).
 

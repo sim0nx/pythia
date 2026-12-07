@@ -262,7 +262,16 @@ def _set_roles(user: User, roles: Iterable[Role]) -> None:
       user.role_assignments.append(UserRole(role_id=role.id, role=role, source=RoleSource.MANUAL))
 
 
-async def _roles(session: AsyncSession, role_ids: Iterable[uuid.UUID]) -> list[Role]:
+async def get_roles(session: AsyncSession, role_ids: Iterable[uuid.UUID]) -> list[Role]:
+  """Load roles by id (duplicates dropped, order kept).
+
+  Args:
+    session: The database session.
+    role_ids: The roles.
+
+  Returns:
+    The roles.
+  """
   return [await get_role(session, role_id) for role_id in dict.fromkeys(role_ids)]
 
 
@@ -302,7 +311,7 @@ async def create_user(
   Raises:
     Problem: 409 if the e-mail is taken, 422 if the password is rejected, 403 on escalation.
   """
-  roles = await _roles(session, role_ids)
+  roles = await get_roles(session, role_ids)
   if actor is not None:
     ensure_can_grant(actor, (permission for role in roles for permission in role.permissions))
   email = _checked_email(email)
@@ -371,7 +380,7 @@ async def update_user(
   if otp_required is not None:
     user.otp_required = otp_required
   if role_ids is not None:
-    roles = await _roles(session, role_ids)
+    roles = await get_roles(session, role_ids)
     ensure_can_grant(actor, (permission for role in roles for permission in role.permissions))
     was_admin = GlobalPermission.ADMIN in user.global_permissions
     _set_roles(user, roles)

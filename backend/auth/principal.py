@@ -260,7 +260,7 @@ async def _authenticate_api_key(request: fastapi.Request, session: DbSession, to
     account = await session.get(ServiceAccount, key.owner_service_account_id)
     if account is None or account.status != ServiceAccountStatus.ACTIVE:
       raise Problem(401, 'Invalid API key')
-    owner_permissions = frozenset()  # service accounts act through project roles only
+    owner_permissions = expand(account.global_permissions)  # global roles (e.g. uploader for shared CI) plus project roles
     if account.last_seen_at is None or now - account.last_seen_at >= sessions.TOUCH_INTERVAL:
       account.last_seen_at = now
     kind, owner_id, label = PrincipalKind.SERVICE_ACCOUNT, account.id, account.name

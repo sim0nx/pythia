@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, errorMessage } from '@/api/client'
-import type { ApiKey, ApiKeyCreated, ProjectScope, ServiceAccount } from '@/api/types'
+import type { ApiKey, ApiKeyCreated, ProjectScope, Role, ServiceAccount } from '@/api/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CopyField from '@/components/CopyField.vue'
 import { useFormat } from '@/composables/format'
@@ -20,6 +20,7 @@ const notify = useNotifyStore()
 const { date, dateTime } = useFormat()
 
 const accounts = ref<ServiceAccount[]>([])
+const roles = ref<Role[]>([])
 const loading = ref(false)
 const expanded = ref<string[]>([])
 const keys = ref<Record<string, ApiKey[]>>({})
@@ -27,6 +28,7 @@ const keys = ref<Record<string, ApiKey[]>>({})
 const headers = computed(() => [
   { title: t('admin.serviceAccounts.name'), key: 'name' },
   { title: t('admin.serviceAccounts.description'), key: 'description', sortable: false },
+  { title: t('admin.serviceAccounts.roles'), key: 'roles', sortable: false },
   { title: t('admin.users.status'), key: 'status' },
   { title: t('admin.lastSeen'), key: 'last_seen_at' },
   { title: '', key: 'actions', sortable: false, align: 'end' as const },
@@ -36,7 +38,7 @@ const headers = computed(() => [
 async function load(): Promise<void> {
   loading.value = true
   try {
-    accounts.value = await api.get<ServiceAccount[]>('/service-accounts')
+    ;[accounts.value, roles.value] = await Promise.all([api.get<ServiceAccount[]>('/service-accounts'), api.get<Role[]>('/roles')])
   } catch (err) {
     notify.error(errorMessage(err))
   } finally {
@@ -66,6 +68,7 @@ const editOpen = ref(false)
 const editing = ref<ServiceAccount | null>(null)
 const name = ref('')
 const description = ref('')
+const roleIds = ref<string[]>([])
 const busy = ref(false)
 const error = ref('')
 
@@ -73,6 +76,7 @@ function openEdit(account: ServiceAccount | null): void {
   editing.value = account
   name.value = account?.name ?? ''
   description.value = account?.description ?? ''
+  roleIds.value = account?.roles.map((role) => role.id) ?? []
   error.value = ''
   editOpen.value = true
 }
@@ -82,10 +86,10 @@ async function save(): Promise<void> {
   error.value = ''
   try {
     if (editing.value) {
-      await api.patch(`/service-accounts/${editing.value.id}`, { description: description.value })
+      await api.patch(`/service-accounts/${editing.value.id}`, { description: description.value, role_ids: roleIds.value })
       notify.success(t('admin.serviceAccounts.saved'))
     } else {
-      const created = await api.post<ServiceAccount>('/service-accounts', { name: name.value.trim(), description: description.value })
+      const created = await api.post<ServiceAccount>('/service-accounts', { name: name.value.trim(), description: description.value, role_ids: roleIds.value })
       notify.success(t('admin.serviceAccounts.created', { name: created.name }))
     }
     editOpen.value = false
@@ -196,6 +200,10 @@ async function revokeKey(account: ServiceAccount, key: ApiKey): Promise<void> {
       <template #[`item.name`]="{ item }">
         <a href="#" class="font-weight-medium" @click.prevent="openEdit(item)">{{ item.name }}</a>
       </template>
+      <template #[`item.roles`]="{ item }">
+        <v-chip v-for="role in item.roles" :key="role.id" size="small" class="mr-1">{{ role.name }}</v-chip>
+        <span v-if="!item.roles.length" class="text-medium-emphasis">{{ t('admin.serviceAccounts.projectRolesOnly') }}</span>
+      </template>
       <template #[`item.status`]="{ value }">
         <v-chip size="small" :color="value === 'active' ? 'success' : 'warning'" variant="tonal">{{ t(`admin.status.${value}`) }}</v-chip>
       </template>
@@ -261,7 +269,19 @@ async function revokeKey(account: ServiceAccount, key: ApiKey): Promise<void> {
             autofocus
             class="mb-2"
           />
-          <v-text-field v-model="description" :label="t('admin.serviceAccounts.description')" maxlength="500" />
+          <v-text-field v-model="description" :label="t('admin.serviceAccounts.description')" maxlength="500" class="mb-2" />
+          <v-select
+            v-model="roleIds"
+            :items="roles"
+            item-title="name"
+            item-value="id"
+            :label="t('admin.serviceAccounts.roles')"
+            :hint="t('admin.serviceAccounts.rolesHint')"
+            persistent-hint
+            multiple
+            chips
+            closable-chips
+          />
         </v-card-text>
         <v-card-actions>
           <v-spacer />

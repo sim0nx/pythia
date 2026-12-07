@@ -25,7 +25,7 @@ Everything else is done in the web UI under Admin.
 ## Global roles
 
 Roles are bundles of global permissions. Users get roles from an administrator or from the
-[single sign-on role mapping](#single-sign-on).
+[single sign-on role mapping](#single-sign-on); service accounts from an administrator.
 
 | Permission | Allows |
 |------------|--------|
@@ -33,13 +33,15 @@ Roles are bundles of global permissions. Users get roles from an administrator o
 | `project.create` | Create new local projects (by uploading) |
 | `project.claim` | Create a local project whose name exists upstream |
 | `project.manage_any` | Owner rights on every project |
+| `project.upload_any` | Upload to every project (nothing else: no yank, delete or member changes) |
 | `cache.manage` | Cache pins, purge, eviction rules |
 | `policy.manage` | Upstream allow/deny lists, minimum age, malicious-release hiding |
 | `user.manage` | Users, roles, groups, service accounts |
 | `audit.read` | The audit log |
 
 Built-in roles: **admin** (`admin`), **publisher** (`project.create`), **user** (no permission: reads the index and
-works on the projects it is a member of). Further roles can be created in the UI.
+works on the projects it is a member of), **uploader** (`project.create`, `project.upload_any`: meant for a shared
+CI service account). Further roles can be created in the UI.
 
 ## Project roles
 
@@ -49,7 +51,9 @@ Access to a project comes from its members, managed by its owners on the project
 - **maintainer**: upload and yank.
 
 Members can be users, service accounts and groups; a group's role applies to all its members. A project always keeps
-at least one owner. Whoever uploads a new project becomes its owner.
+at least one owner. Whoever uploads a new project becomes its owner, except a service account holding
+`project.upload_any` (e.g. a shared CI job): it gets no membership, so people are added as owners afterwards (holders of
+`project.manage_any`, such as admins, can manage the project meanwhile).
 
 ## Groups
 
@@ -67,8 +71,13 @@ be narrowed:
 - by an expiry date (`api_keys.allow_non_expiring`, `api_keys.max_lifetime_days`).
 
 Users create their own keys under Profile. **Service accounts** are non-personal accounts for CI and other machines:
-they cannot sign in, hold no global permissions, get project roles like users and own API keys managed by
-`user.manage`.
+they cannot sign in, get global roles and project roles like users and own API keys managed by `user.manage`. A
+user manager cannot give a service account permissions they do not hold themselves, nor create keys for, change or
+delete a service account that holds such permissions.
+
+A CI job that publishes many projects (a shared pipeline) uses a service account with the **uploader** role: it may
+create projects and upload to every project, but not yank or delete. Narrow its keys to projects where possible;
+creating a project whose name exists upstream still needs `project.claim`.
 
 ## Sign-in security
 

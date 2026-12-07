@@ -108,6 +108,17 @@ Uploads are checked as strictly as on pypi.org:
   upstream project by accident;
 - archived and quarantined projects take no uploads.
 
+## Moving from another index server
+
+Lock files (`uv.lock`, `pylock.toml`, pinned requirements with URLs) store the URL of every file. When pythia
+replaces another index server at the same address, the index URL in those files stays valid, so `uv lock` changes
+nothing, but the file URLs point at the old server's layout. With `index.legacy_packages_urls` on (off by default;
+`PYTHIA_INDEX__LEGACY_PACKAGES_URLS=true`), pythia accepts the common `/packages/<filename>` form (also with folders
+before the filename) and answers with a redirect to the file as the project page lists it, so existing lock files
+keep working without re-locking. Turn it off again once the lock files have been made against pythia. The same rules apply as on the project page: read access, a
+local project shadows the upstream one, quarantined projects and files hidden by a policy are not found. The hashes
+in the lock file still protect the downloads.
+
 ## API
 
 Scripts can use the REST API under `/api/v1/` with an API key as Bearer token

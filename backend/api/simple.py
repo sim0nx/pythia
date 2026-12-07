@@ -1,8 +1,14 @@
-"""Simple Repository API (`/simple/`): local projects, else the upstream page (pass-through, D2), rewritten to `/files/cache/`."""
+"""Simple Repository API (`/simple/`): local projects, else the upstream page (pass-through, D2), rewritten to `/files/cache/`.
+
+Also `/packages/<filename>` when `index.legacy_packages_urls` is on: file URLs of other index servers (e.g. in lock
+files made against an index that ran at the same address before), redirected to the file's URL as the project page
+lists it.
+"""
 
 import urllib.parse
 
 import fastapi
+from packaging.utils import InvalidSdistFilename, InvalidWheelFilename, parse_sdist_filename, parse_wheel_filename
 from packaging.version import Version
 
 from backend.api import state as app_state
@@ -16,6 +22,7 @@ from backend.services import projects as project_service
 from backend.upstream import cache as upstream_cache
 from backend.upstream import config as upstream_config
 from backend.upstream import pages
+from backend.upstream.cache import PageView
 from backend.upstream.client import UpstreamUnavailableError
 
 router = fastapi.APIRouter(include_in_schema=False)
@@ -42,7 +49,21 @@ def _cache_url(sha256: str, filename: str) -> str:
   return f'{CACHE_PREFIX}/{sha256[:2]}/{sha256}/{urllib.parse.quote(filename)}'
 
 
-async def _upstream_detail(request: fastapi.Request, session: DbSession, name: str, content_type: str) -> fastapi.Response:
+async def _upstream_view(request: fastapi.Request, session: DbSession, name: str) -> tuple[PageView, bool]:
+  """The upstream project page as served (policies applied) and whether it is a stale copy.
+
+  Args:
+    request: The current request.
+    session: The database session.
+    name: Normalized project name.
+
+  Returns:
+    The page after policies, and True when upstream was down and a stored copy is used.
+
+  Raises:
+    Problem: 404 when upstream is off or has no such project, 403 when a policy blocks it, 503 when upstream is down
+      and no copy is stored.
+  """
   config = await upstream_config.cached_config(app_state.settings_cache(request))
   if not config.enabled:
     raise Problem(404, 'Project not found')
@@ -56,7 +77,11 @@ async def _upstream_detail(request: fastapi.Request, session: DbSession, name: s
     raise Problem(503, 'Upstream unavailable', 'the upstream index cannot be reached and no copy of this page is stored') from exc
   if not result.found or result.row is None:
     raise Problem(404, 'Project not found')
-  view = await upstream_cache.page_view(session, result.row, policy)
+  return await upstream_cache.page_view(session, result.row, policy), result.stale
+
+
+async def _upstream_detail(request: fastapi.Request, session: DbSession, name: str, content_type: str) -> fastapi.Response:
+  view, stale = await _upstream_view(request, session, name)
   base = str(request.base_url).rstrip('/')
   entries = []
   for item in view.files:
@@ -79,7 +104,7 @@ async def _upstream_detail(request: fastapi.Request, session: DbSession, name: s
       )
     )
   detail = render.SimpleProject(name=view.name, status=view.status, status_reason=view.status_reason, versions=view.versions, files=entries)
-  return _response(render.project_detail(detail, content_type), content_type, {STALE_HEADER: 'stale'} if result.stale else None)
+  return _response(render.project_detail(detail, content_type), content_type, {STALE_HEADER: 'stale'} if stale else None)
 
 
 @router.get('/simple/')
@@ -145,3 +170,71 @@ async def project_detail(project: str, request: fastapi.Request, session: DbSess
     files=entries,
   )
   return _response(render.project_detail(detail, content_type), content_type)
+
+
+def _project_of(filename: str) -> str | None:
+  """The normalized project name of a distribution filename.
+
+  Args:
+    filename: A wheel or sdist filename.
+
+  Returns:
+    The name, or None when the filename is not one of a wheel or sdist.
+  """
+  try:
+    name = parse_wheel_filename(filename)[0] if filename.endswith('.whl') else parse_sdist_filename(filename)[0]
+  except (InvalidWheelFilename, InvalidSdistFilename):
+    return None
+  return names.normalize(name)
+
+
+def _legacy_packages_urls(request: fastapi.Request) -> None:
+  """Answer 404 below `/packages/` unless `index.legacy_packages_urls` is on (checked before read access).
+
+  Args:
+    request: The current request.
+
+  Raises:
+    Problem: 404 when the setting is off.
+  """
+  if not app_state.settings(request).index.legacy_packages_urls:
+    raise Problem(404, 'Not Found')
+
+
+@router.api_route('/packages/{path:path}', methods=['GET', 'HEAD'], dependencies=[fastapi.Depends(_legacy_packages_urls)])
+async def legacy_file(path: str, request: fastapi.Request, session: DbSession, _reader: IndexReader) -> fastapi.Response:
+  """Redirect a `/packages/[<folders>/]<filename>` URL of another index server to the file's URL in this index.
+
+  Only with `index.legacy_packages_urls` on; otherwise the path is a 404 (still never the web UI page).
+
+  The file is looked up on its project's page, so the same rules apply as there: a local project shadows upstream,
+  quarantined projects and files hidden by a policy are not found. A 302, not a 301: a filename may be reused.
+
+  Args:
+    path: The path below `/packages/`; its last segment is the filename.
+    request: The current request.
+    session: The database session.
+    _reader: Read access check.
+
+  Returns:
+    A redirect to `/files/local/...` or `/files/cache/...`.
+
+  Raises:
+    Problem: 404 for unknown files; 403 and 503 as for the upstream project page.
+  """
+  filename = path.rsplit('/', 1)[-1]
+  project = _project_of(filename)
+  if project is None:
+    raise Problem(404, 'File not found')
+  url = None
+  row = await project_service.find_project(session, project)
+  if row is None:
+    view, _stale = await _upstream_view(request, session, project)
+    url = next((_cache_url(item.entry['hashes']['sha256'], filename) for item in view.files if item.entry['filename'] == filename), None)
+  elif row.status != ProjectStatus.QUARANTINED:
+    releases = await project_service.releases_of(session, row)
+    files = await project_service.files_of(session, [release.id for release in releases])
+    url = next((f'{FILES_PREFIX}/{item.storage_key}' for item in files if item.filename == filename), None)
+  if url is None:
+    raise Problem(404, 'File not found')
+  return fastapi.responses.RedirectResponse(url, status_code=302)

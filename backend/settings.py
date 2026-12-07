@@ -296,9 +296,12 @@ class IndexSettings(_Section):
 
   Attributes:
     read_mode: `public` or `authenticated` (D51: changed with the deployment, not in the UI).
+    legacy_packages_urls: Redirect `/packages/[<folders>/]<filename>` (file URLs of another index server that ran at
+      this address before, as kept in lock files) to the file; off by default.
   """
 
   read_mode: ReadMode = ReadMode.PUBLIC
+  legacy_packages_urls: bool = False
 
 
 class StorageSettings(_Section):

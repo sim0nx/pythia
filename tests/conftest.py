@@ -107,6 +107,12 @@ def app(settings: Settings) -> fastapi.FastAPI:
 
 
 @pytest.fixture
+def legacy_packages_urls(app: fastapi.FastAPI, settings: Settings) -> None:
+  """Turn on the `/packages/<filename>` redirect (`index.legacy_packages_urls`, off by default)."""
+  app.state.settings = settings.model_copy(update={'index': settings.index.model_copy(update={'legacy_packages_urls': True})})
+
+
+@pytest.fixture
 async def client(app: fastapi.FastAPI) -> AsyncIterator[httpx2.AsyncClient]:
   async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN) as test_client:
     yield test_client

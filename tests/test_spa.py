@@ -68,7 +68,10 @@ async def test_assets_are_immutable(ui_client: httpx2.AsyncClient) -> None:
   assert (await ui_client.get('/assets/../index.html')).status_code == 404
 
 
-@pytest.mark.parametrize('path', ['/api/v1/nothing', '/api', '/simple/foo/', '/files/x', '/legacy/x', '/favicon.ico', '/healthz/x'])
+@pytest.mark.parametrize(
+  'path',
+  ['/api/v1/nothing', '/api', '/simple/foo/', '/files/x', '/legacy/x', '/packages/x', '/packages/demo-1.0-py3-none-any.whl', '/favicon.ico', '/healthz/x'],
+)
 async def test_reserved_paths_and_top_level_files_are_not_the_shell(ui_client: httpx2.AsyncClient, path: str) -> None:
   response = await ui_client.get(path)
 

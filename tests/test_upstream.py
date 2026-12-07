@@ -170,6 +170,35 @@ async def test_status_markers_are_mirrored(app: fastapi.FastAPI, client: httpx2.
   assert (await client.get(url)).status_code == 404  # also the cached copy (D54)
 
 
+@pytest.mark.usefixtures('requests_upstream', 'legacy_packages_urls')
+async def test_packages_url_redirects_to_the_cached_file(app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  # no page fetched before: the redirect fetches it
+  response = await client.get('/packages/requests-2.31.0-py3-none-any.whl')
+
+  digest = hashlib.sha256(b'wheel 2.31.0').hexdigest()
+  assert (response.status_code, response.headers['location']) == (302, f'/files/cache/{digest[:2]}/{digest}/requests-2.31.0-py3-none-any.whl')
+  assert (await client.get(response.headers['location'])).content == b'wheel 2.31.0'
+  assert (await client.get('/packages/requests-9.9.9.tar.gz')).status_code == 404
+  assert (await client.get('/packages/unknown-1.0.tar.gz')).status_code == 404
+
+  await set_policy(app, db, deny=['requests'])
+  assert (await client.get('/packages/requests-2.31.0.tar.gz')).status_code == 403
+
+
+@pytest.mark.usefixtures('legacy_packages_urls')
+async def test_packages_url_follows_the_page_rules(client: httpx2.AsyncClient, app: fastapi.FastAPI, upstream: FakeUpstream, db: AsyncSession) -> None:
+  upstream.add('requests', *files_of('2.31.0'), *files_of('2.32.0', uploaded=utcnow()))
+  await set_policy(app, db, min_age_days=7)
+
+  assert (await client.get('/packages/requests-2.31.0.tar.gz')).status_code == 302
+  assert (await client.get('/packages/requests-2.32.0.tar.gz')).status_code == 404  # hidden by the minimum age
+
+  admin_key = await make_key(db, await make_user(db, 'root@example.org', BuiltinRole.ADMIN))
+  assert (await upload(client, admin_key, wheel('requests', '0.1'))).status_code == 200
+  assert (await client.get('/packages/requests-2.31.0.tar.gz')).status_code == 404  # the local project shadows upstream
+  assert (await client.get('/packages/requests-0.1-py3-none-any.whl')).headers['location'].startswith('/files/local/')
+
+
 # --- files -----------------------------------------------------------------------------------------------------------
 
 

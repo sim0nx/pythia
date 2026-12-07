@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 NONCE_PLACEHOLDER = '__CSP_NONCE__'
 # path prefixes owned by other routers: unknown paths below them are a 404, never the app shell
-RESERVED_PREFIXES = ('api', 'simple', 'files', 'legacy', 'assets', 'healthz')
+RESERVED_PREFIXES = ('api', 'simple', 'files', 'packages', 'legacy', 'assets', 'healthz')
 ASSET_HEADERS = {'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff'}
 
 

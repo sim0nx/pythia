@@ -31,6 +31,9 @@ server:
 index:
   # public: anyone may read the index; authenticated: pip/uv need an API key (HTTP Basic, any username)
   read_mode: public
+  # redirect /packages/<filename> (file URLs of an index server that ran at this address before, as kept in lock
+  # files) to the file; only needed while such lock files are in use
+  legacy_packages_urls: false
 
 storage:
   # uploads go to <path>/local/, the upstream cache to <path>/cache/; relative to the project folder

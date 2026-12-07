@@ -61,6 +61,7 @@ SQLite suits a single host with moderate traffic. Use PostgreSQL for several hos
 | Key | Default | |
 |-----|---------|---|
 | `read_mode` | `public` | `public`: anyone may read the index and the project pages; `authenticated`: installers need an API key, the web UI a sign-in |
+| `legacy_packages_urls` | `false` | Redirect `/packages/<filename>` to the file, for lock files made against an index server that ran at this address before (see [moving from another index server](clients.md#moving-from-another-index-server)) |
 
 ### storage, limits, prune, ui
 

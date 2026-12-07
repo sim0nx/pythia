@@ -204,6 +204,50 @@ async def test_authenticated_read_mode(app: fastapi.FastAPI, client: httpx2.Asyn
   assert published
 
 
+# --- /packages/<filename> (file URLs of other index servers) ---------------------------------------------------------
+
+
+@pytest.mark.usefixtures('legacy_packages_urls')
+async def test_packages_url_redirects_to_the_file(client: httpx2.AsyncClient, published: str, db: AsyncSession) -> None:
+  files = {item['filename']: item['url'] for item in (await json_page(client, '/simple/demo-pkg/'))['files']}
+  url = files['Demo_Pkg-2.0-py3-none-any.whl']
+
+  for path in ('/packages/Demo_Pkg-2.0-py3-none-any.whl', '/packages/d/Demo_Pkg-2.0-py3-none-any.whl'):
+    response = await client.get(path)
+    assert (response.status_code, response.headers['location']) == (302, url)
+  assert (await client.head('/packages/Demo_Pkg-2.0-py3-none-any.whl')).status_code == 302
+  assert (await client.get('/packages/Demo_Pkg-2.0-py3-none-any.whl', follow_redirects=True)).status_code == 200
+  assert (await client.get('/packages/Demo_Pkg-3.0-py3-none-any.whl')).status_code == 404
+  assert (await client.get('/packages/not-a-distribution.txt')).status_code == 404
+
+  project = await db.scalar(sa.select(Project))
+  assert project is not None
+  project.status = ProjectStatus.QUARANTINED
+  await db.commit()
+  assert (await client.get('/packages/Demo_Pkg-2.0-py3-none-any.whl')).status_code == 404
+  assert published
+
+
+async def test_packages_urls_are_off_by_default(app: fastapi.FastAPI, client: httpx2.AsyncClient, settings: Settings, published: str) -> None:
+  assert not settings.index.legacy_packages_urls
+  for method in ('GET', 'HEAD'):
+    assert (await client.request(method, '/packages/Demo_Pkg-1.0-py3-none-any.whl')).status_code == 404
+
+  # 404 before the read access check: an anonymous client learns nothing more than with the setting on
+  app.state.settings = settings.model_copy(update={'index': IndexSettings(read_mode=ReadMode.AUTHENTICATED)})
+  assert (await client.get('/packages/Demo_Pkg-1.0-py3-none-any.whl')).status_code == 404
+  assert published
+
+
+async def test_packages_url_needs_read_access(app: fastapi.FastAPI, client: httpx2.AsyncClient, settings: Settings, published: str, db: AsyncSession) -> None:
+  app.state.settings = settings.model_copy(update={'index': IndexSettings(read_mode=ReadMode.AUTHENTICATED, legacy_packages_urls=True)})
+  reader = await make_key(db, await make_user(db, 'reader@example.org', BuiltinRole.USER))
+
+  assert (await client.get('/packages/Demo_Pkg-1.0-py3-none-any.whl')).status_code == 401
+  assert (await client.get('/packages/Demo_Pkg-1.0-py3-none-any.whl', headers=basic(reader))).status_code == 302
+  assert published
+
+
 async def test_release_spelling(client: httpx2.AsyncClient, published: str, db: AsyncSession) -> None:
   assert (await client.get('/api/v1/projects/demo-pkg/releases/1.0.0')).json()['version'] == '1.0'
   assert (await client.get('/api/v1/projects/demo-pkg/releases/not-a-version')).status_code == 404

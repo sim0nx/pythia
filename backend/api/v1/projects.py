@@ -12,8 +12,8 @@ from backend.api.problems import Problem
 from backend.api.reader import IndexViewer
 from backend.api.v1.deletion import delete_after_commit
 from backend.api.v1.schemas import Strict
-from backend.auth.permissions import ProjectAction, ProjectRole
-from backend.auth.principal import CurrentPrincipal, Principal
+from backend.auth.permissions import GlobalPermission, ProjectAction, ProjectRole
+from backend.auth.principal import CurrentPrincipal, Principal, require
 from backend.db.engine import DbSession
 from backend.db.models import DistributionFile, PackageType, Project, ProjectStatus, Release
 from backend.index import names
@@ -23,6 +23,7 @@ from backend.upstream import config as upstream_config
 
 router = fastapi.APIRouter(prefix='/projects', tags=['projects'])
 
+ProjectManager = Annotated[Principal, fastapi.Depends(require(GlobalPermission.PROJECT_MANAGE_ANY))]
 ProjectName = Annotated[str, pydantic.StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Reason = Annotated[str, pydantic.StringConstraints(strip_whitespace=True, max_length=500)]
 
@@ -263,6 +264,30 @@ class MemberCreate(Strict):
   user_id: uuid.UUID | None = None
   service_account_id: uuid.UUID | None = None
   group_id: uuid.UUID | None = None
+
+
+class BulkGrant(MemberCreate):
+  """Grant a project role on many projects to exactly one user, service account or group (migrations).
+
+  Attributes:
+    projects: The projects (names); empty with `all_projects`.
+    all_projects: Every local project.
+  """
+
+  projects: list[ProjectName] = pydantic.Field(default_factory=list, max_length=10000)
+  all_projects: bool = False
+
+
+class GrantResult(pydantic.BaseModel):
+  """What a bulk grant did on one project.
+
+  Attributes:
+    project: The project's name.
+    outcome: Added, changed, unchanged or refused (the subject is the last owner and would be demoted).
+  """
+
+  project: str
+  outcome: project_service.GrantOutcome
 
 
 class MemberCandidateOut(pydantic.BaseModel):
@@ -690,3 +715,40 @@ async def remove_member(project: str, member_id: uuid.UUID, session: DbSession, 
   """
   row = await _managed(session, principal, project, ProjectAction.MEMBERS)
   await project_service.remove_member(session, row, await project_service.get_member(session, row, member_id))
+
+
+@router.post('/-/grant')
+async def grant_role(body: BulkGrant, request: fastapi.Request, session: DbSession, _manager: ProjectManager) -> list[GrantResult]:
+  """Grant a project role on many projects at once (`project.manage_any`); existing members get the new role.
+
+  Args:
+    body: Role, member and projects.
+    request: The current request.
+    session: The database session.
+    _manager: Permission check.
+
+  Returns:
+    The outcome per project.
+
+  Raises:
+    Problem: 422 unless either projects or all_projects is given, 404 for an unknown project or member.
+  """
+  if body.all_projects == bool(body.projects):
+    raise Problem(422, 'Invalid request', 'give either projects or all_projects')
+  selected = await project_service.list_projects(session) if body.all_projects else [await project_service.get_project(session, name) for name in body.projects]
+  results = [
+    GrantResult(
+      project=project.name,
+      outcome=await project_service.grant_role(
+        session, project, body.role, user_id=body.user_id, service_account_id=body.service_account_id, group_id=body.group_id
+      ),
+    )
+    for project in selected
+  ]
+  counts = {outcome.value: sum(1 for item in results if item.outcome == outcome) for outcome in project_service.GrantOutcome}
+  request.state.audit_details = {
+    'role': body.role.value,
+    **body.model_dump(include={'user_id', 'service_account_id', 'group_id'}, mode='json', exclude_none=True),
+    **counts,
+  }
+  return results

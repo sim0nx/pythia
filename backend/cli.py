@@ -6,9 +6,13 @@ import pathlib
 import secrets
 import sys
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from backend import __version__
 from backend.security import secretbox
+
+if TYPE_CHECKING:
+  import uuid
 
 
 def _master_key_generate(_args: argparse.Namespace) -> int:
@@ -263,6 +267,116 @@ def _cache_analyse(args: argparse.Namespace) -> int:
   return asyncio.run(_cache_analyse_async(again=args.again, verbose=args.verbose))
 
 
+async def _import_async(folder: pathlib.Path, *, claim: bool, dry_run: bool) -> int:
+  import tempfile
+
+  from backend.api.problems import Problem
+  from backend.db.engine import Database
+  from backend.services import audit, imports
+  from backend.settings import get_settings
+  from backend.storage.filesystem import FileSystemStorage
+  from backend.upstream.client import UpstreamClient
+
+  settings = get_settings()
+  database = Database(settings.database.url)
+  upstream = UpstreamClient(secretbox.SecretBox.from_key(settings.security.master_key_bytes()))
+  principal = imports.import_principal(claim=claim)
+  counts = dict.fromkeys(imports.Outcome, 0)
+  with tempfile.TemporaryDirectory() as scratch:
+    # a dry run stores into a throwaway folder and rolls every file back
+    storage = FileSystemStorage(pathlib.Path(scratch) if dry_run else settings.storage.local_path)
+    try:
+      for path in imports.candidates(folder):
+        async with database.session() as session:
+          try:
+            result = await imports.import_file(session, storage, upstream, principal, path)
+          except Problem as exc:
+            await session.rollback()
+            result = imports.FileResult(path, imports.Outcome.REJECTED, f'{exc.title}: {exc.detail}' if exc.detail is not None else exc.title)
+          else:
+            await (session.rollback() if dry_run else session.commit())
+        counts[result.outcome] += 1
+        date = f' ({result.uploaded_at:%Y-%m-%d %H:%M})' if result.uploaded_at is not None else ''
+        detail = f': {result.detail}' if result.detail is not None else ''
+        print(f'{result.outcome.value} {path.relative_to(folder)}{date}{detail}')
+      if not dry_run:
+        async with database.session() as session:
+          audit.record(session, 'projects.import', actor=principal, details={'folder': str(folder), **{key.value: value for key, value in counts.items()}})
+          await session.commit()
+    finally:
+      await upstream.close()
+      await database.dispose()
+  summary = ', '.join(f'{value} {key.value}' for key, value in counts.items())
+  print(f'{summary}{" (dry run: nothing changed)" if dry_run else ""}')
+  return 3 if counts[imports.Outcome.REJECTED] else 0
+
+
+def _import(args: argparse.Namespace) -> int:
+  if not pathlib.Path(args.folder).is_dir():
+    print(f'error: {args.folder} is not a folder', file=sys.stderr)
+    return 1
+  return asyncio.run(_import_async(pathlib.Path(args.folder), claim=args.claim, dry_run=args.dry_run))
+
+
+async def _projects_grant_async(args: argparse.Namespace) -> int:
+  import sqlalchemy as sa
+
+  from backend.api.problems import Problem
+  from backend.auth.permissions import ProjectRole
+  from backend.auth.principal import system_principal
+  from backend.db.engine import Database
+  from backend.db.models import Group, ServiceAccount
+  from backend.services import audit
+  from backend.services import projects as project_service
+  from backend.services import users as user_service
+  from backend.settings import get_settings
+
+  role = ProjectRole(args.role)
+  database = Database(get_settings().database.url)
+  try:
+    async with database.session() as session:
+      subject: dict[str, uuid.UUID] = {}
+      if args.user is not None:
+        user = await user_service.find_user_by_email(session, args.user)
+        subject = {'user_id': user.id} if user is not None else {}
+      elif args.group is not None:
+        group_id = await session.scalar(sa.select(Group.id).where(Group.name == args.group))
+        subject = {'group_id': group_id} if group_id is not None else {}
+      else:
+        account_id = await session.scalar(sa.select(ServiceAccount.id).where(ServiceAccount.name == args.service_account))
+        subject = {'service_account_id': account_id} if account_id is not None else {}
+      if not subject:
+        print(f'error: no such {"user" if args.user else "group" if args.group else "service account"}', file=sys.stderr)
+        return 1
+      try:
+        selected = await project_service.list_projects(session) if args.all else [await project_service.get_project(session, name) for name in args.projects]
+      except Problem as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        return 1
+      counts = dict.fromkeys(project_service.GrantOutcome, 0)
+      for project in selected:
+        outcome = await project_service.grant_role(session, project, role, **subject)
+        counts[outcome] += 1
+        print(f'{outcome.value} {project.name}{" (last owner, not demoted)" if outcome == project_service.GrantOutcome.REFUSED else ""}')
+      if args.dry_run:
+        await session.rollback()
+      else:
+        details = {'role': role.value, **{key: str(value) for key, value in subject.items()}, **{key.value: value for key, value in counts.items()}}
+        audit.record(session, 'projects.grant', actor=system_principal('system:grant'), details=details)
+        await session.commit()
+  finally:
+    await database.dispose()
+  print(', '.join(f'{value} {key.value}' for key, value in counts.items()) + (' (dry run: nothing changed)' if args.dry_run else ''))
+  return 0
+
+
+def _projects_grant(args: argparse.Namespace) -> int:
+  if bool(args.all) == bool(args.projects):
+    print('error: give project names or --all', file=sys.stderr)
+    return 2
+  return asyncio.run(_projects_grant_async(args))
+
+
 def build_parser() -> argparse.ArgumentParser:
   """Argument parser with all sub-commands.
 
@@ -311,6 +425,26 @@ def build_parser() -> argparse.ArgumentParser:
   )
   cache_analyse.add_argument('--verbose', '-v', action='store_true', help='print what was found per file')
   cache_analyse.set_defaults(func=_cache_analyse)
+
+  import_command = commands.add_parser(
+    'import', help='upload the distributions of a folder (migration from another index); each file keeps its date on disk as upload date'
+  )
+  import_command.add_argument('folder', help='folder with wheels and sdists (searched recursively; hidden files are skipped)')
+  import_command.add_argument('--claim', action='store_true', help='also import projects whose name exists upstream (default: reject their files)')
+  import_command.add_argument('--dry-run', action='store_true', help='only report what would be imported')
+  import_command.set_defaults(func=_import)
+
+  project_commands = commands.add_parser('projects', help='local projects').add_subparsers(dest='projects_command', required=True)
+  grant = project_commands.add_parser('grant', help='give a user, group or service account a role on many projects (existing members get the new role)')
+  subject = grant.add_mutually_exclusive_group(required=True)
+  subject.add_argument('--user', metavar='EMAIL')
+  subject.add_argument('--group', metavar='NAME')
+  subject.add_argument('--service-account', metavar='NAME')
+  grant.add_argument('--role', required=True, choices=['owner', 'maintainer'])
+  grant.add_argument('--all', action='store_true', help='every local project')
+  grant.add_argument('projects', nargs='*', metavar='PROJECT', help='project names (or --all)')
+  grant.add_argument('--dry-run', action='store_true', help='only report what would change')
+  grant.set_defaults(func=_projects_grant)
 
   return parser
 

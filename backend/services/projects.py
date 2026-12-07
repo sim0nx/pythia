@@ -1,6 +1,7 @@
 """Local projects: access rules (project roles, D32), lookups and management (status, yank, delete, members)."""
 
 import dataclasses
+import enum
 import uuid
 
 import sqlalchemy as sa
@@ -610,3 +611,62 @@ async def remove_member(session: AsyncSession, project: Project, member: Project
     await _ensure_other_owner(session, project, member)
   await session.delete(member)
   await session.flush()
+
+
+class GrantOutcome(enum.StrEnum):
+  """What a bulk grant did on one project.
+
+  Attributes:
+    ADDED: The subject became a member with the role.
+    CHANGED: The subject was a member with another role; it holds the new one now.
+    UNCHANGED: The subject held the role already.
+    REFUSED: The role was not changed (the subject is the project's last owner).
+  """
+
+  ADDED = 'added'
+  CHANGED = 'changed'
+  UNCHANGED = 'unchanged'
+  REFUSED = 'refused'
+
+
+async def grant_role(
+  session: AsyncSession,
+  project: Project,
+  role: ProjectRole,
+  *,
+  user_id: uuid.UUID | None = None,
+  service_account_id: uuid.UUID | None = None,
+  group_id: uuid.UUID | None = None,
+) -> GrantOutcome:
+  """Make a user, service account or group (exactly one) hold a project role, adding or changing the membership.
+
+  Args:
+    session: The database session.
+    project: The project.
+    role: Owner or maintainer.
+    user_id: The user.
+    service_account_id: The service account.
+    group_id: The group.
+
+  Returns:
+    What was done; REFUSED when demoting the last owner (nothing changed).
+  """
+  column, subject = (
+    (ProjectMember.user_id, user_id)
+    if user_id is not None
+    else (ProjectMember.service_account_id, service_account_id)
+    if service_account_id is not None
+    else (ProjectMember.group_id, group_id)
+  )
+  member = await session.scalar(sa.select(ProjectMember).where(ProjectMember.project_id == project.id, column == subject)) if subject is not None else None
+  if member is None:
+    await add_member(session, project, role, user_id=user_id, service_account_id=service_account_id, group_id=group_id)
+    return GrantOutcome.ADDED
+  if member.role == role:
+    return GrantOutcome.UNCHANGED
+  try:
+    await change_member_role(session, project, member, role)
+  except Problem:
+    return GrantOutcome.REFUSED
+  await session.flush()
+  return GrantOutcome.CHANGED

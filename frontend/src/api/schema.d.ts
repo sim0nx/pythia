@@ -1276,6 +1276,38 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/projects/-/grant': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Grant Role
+     * @description Grant a project role on many projects at once (`project.manage_any`); existing members get the new role.
+     *
+     *     Args:
+     *       body: Role, member and projects.
+     *       request: The current request.
+     *       session: The database session.
+     *       _manager: Permission check.
+     *
+     *     Returns:
+     *       The outcome per project.
+     *
+     *     Raises:
+     *       Problem: 422 unless either projects or all_projects is given, 404 for an unknown project or member.
+     */
+    post: operations['grant_role_api_v1_projects___grant_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/projects/{project}': {
     parameters: {
       query?: never
@@ -2790,6 +2822,30 @@ export interface components {
      */
     AuthMethod: 'password' | 'oidc'
     /**
+     * BulkGrant
+     * @description Grant a project role on many projects to exactly one user, service account or group (migrations).
+     *
+     *     Attributes:
+     *       projects: The projects (names); empty with `all_projects`.
+     *       all_projects: Every local project.
+     */
+    BulkGrant: {
+      /**
+       * All Projects
+       * @default false
+       */
+      all_projects: boolean
+      /** Group Id */
+      group_id?: string | null
+      /** Projects */
+      projects?: string[]
+      role: components['schemas']['ProjectRole']
+      /** Service Account Id */
+      service_account_id?: string | null
+      /** User Id */
+      user_id?: string | null
+    }
+    /**
      * CacheOverview
      * @description The cache: totals, eviction rules and projects (those with cached files or pinned first).
      *
@@ -3362,6 +3418,31 @@ export interface components {
       | 'policy.manage'
       | 'user.manage'
       | 'audit.read'
+    /**
+     * GrantOutcome
+     * @description What a bulk grant did on one project.
+     *
+     *     Attributes:
+     *       ADDED: The subject became a member with the role.
+     *       CHANGED: The subject was a member with another role; it holds the new one now.
+     *       UNCHANGED: The subject held the role already.
+     *       REFUSED: The role was not changed (the subject is the project's last owner).
+     * @enum {string}
+     */
+    GrantOutcome: 'added' | 'changed' | 'unchanged' | 'refused'
+    /**
+     * GrantResult
+     * @description What a bulk grant did on one project.
+     *
+     *     Attributes:
+     *       project: The project's name.
+     *       outcome: Added, changed, unchanged or refused (the subject is the last owner and would be demoted).
+     */
+    GrantResult: {
+      outcome: components['schemas']['GrantOutcome']
+      /** Project */
+      project: string
+    }
     /**
      * GroupCreate
      * @description New group.
@@ -6593,6 +6674,39 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ProjectOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  grant_role_api_v1_projects___grant_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkGrant']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['GrantResult'][]
         }
       }
       /** @description Validation Error */

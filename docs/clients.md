@@ -119,6 +119,26 @@ keep working without re-locking. Turn it off again once the lock files have been
 local project shadows the upstream one, quarantined projects and files hidden by a policy are not found. The hashes
 in the lock file still protect the downloads.
 
+### Importing the old server's files
+
+`pythia import <folder>` uploads every wheel and sdist below a folder (for example the old server's package
+directory), as an upload would: the same validation applies, files pythia refuses are reported and skipped. Each file
+keeps its date on disk (the earlier of its creation and modification time) as upload date; releases and projects take
+the date of their oldest file. The command can be run again: files pythia already holds (same name and content) only
+get their date corrected, never to a later one, which also fixes the dates of files uploaded before by other means.
+
+```bash
+pythia import /srv/old-index/packages --dry-run
+pythia import /srv/old-index/packages
+```
+
+- files of projects whose name exists upstream are rejected (as for uploads without `project.claim`); `--claim`
+  imports them, so the local project shadows the upstream one;
+- a file with the name of a file pythia holds but other content is rejected;
+- the exit code is 3 when a file was rejected, the output lists each file with its outcome;
+- imported projects get no members: give them owners with `pythia projects grant` (see
+  [Users and access](access.md#project-roles)).
+
 ## API
 
 Scripts can use the REST API under `/api/v1/` with an API key as Bearer token

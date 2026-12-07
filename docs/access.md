@@ -55,6 +55,15 @@ at least one owner. Whoever uploads a new project becomes its owner, except a se
 `project.upload_any` (e.g. a shared CI job): it gets no membership, so people are added as owners afterwards (holders of
 `project.manage_any`, such as admins, can manage the project meanwhile).
 
+To give a user, group or service account a role on many projects at once (e.g. after a migration), use the CLI or
+`POST /api/v1/projects/-/grant` (holders of `project.manage_any`). Existing members get the new role; a project's last
+owner is not demoted (reported as refused):
+
+```bash
+pythia projects grant --group platform-team --role owner --all
+pythia projects grant --user alice@example.org --role maintainer demo-pkg other-pkg --dry-run
+```
+
 ## Groups
 
 Groups are named sets of users and service accounts, created and filled by holders of `user.manage`. They carry no

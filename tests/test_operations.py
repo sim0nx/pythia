@@ -28,7 +28,7 @@ from backend.db.models import (
   UpstreamProject,
   UserSession,
 )
-from backend.services import eviction, retention
+from backend.services import downloads, eviction, retention
 from backend.services.downloads import DownloadCounter
 from backend.settings import IndexSettings, ReadMode, ServerSettings, Settings
 from tests.conftest import make_key, make_user
@@ -427,3 +427,35 @@ def test_public_files_url_is_checked() -> None:
   with pytest.raises(ValueError, match='query'):
     ServerSettings(public_files_url='/files?x')
   assert ServerSettings(public_files_url='https://cdn.example.org/p/').public_files_url == 'https://cdn.example.org/p'
+
+
+async def test_flush_writes_rows_in_a_fixed_order(db: AsyncSession) -> None:
+  """Workers buffer the same rows in different orders; written unsorted, concurrent flushes deadlocked on PostgreSQL."""
+  written: list[tuple[str, object]] = []
+
+  class Session:
+    def get_bind(self) -> object:
+      return db.get_bind()
+
+    async def execute(self, statement: sa.Executable) -> None:
+      assert isinstance(statement, sa.Insert | sa.Update)
+      assert isinstance(statement.table, sa.Table)
+      params = statement.compile().params
+      key = params.get('filename') or params.get('normalized_name_1') or params.get('id_1') or params.get('day')
+      written.append((statement.table.name, key))
+
+  counter = DownloadCounter(None)  # ty: ignore[invalid-argument-type]
+  first, second = uuid.UUID(int=1), uuid.UUID(int=2)
+  for name in ('zz', 'aa', 'mm'):
+    counter.record('cache', name, f'{name}-1.0-py3-none-any.whl')
+    counter.page_requested(name)
+  counter.record('local', 'pp', 'pp-1.0.tar.gz', local_file_id=second)
+  counter.record('local', 'pp', 'pp-1.0.tar.gz', local_file_id=first)
+  counter.cache_hit()
+  session = Session()
+  await downloads._write(session, counter._counts, counter._traffic, counter._latest)  # ty: ignore[invalid-argument-type]
+  await downloads._write_requests(session, counter._pages)  # ty: ignore[invalid-argument-type]
+  assert [table for table, _ in written] == ['download_daily'] * 4 + ['cache_traffic_daily'] + ['distribution_file'] * 2 + ['upstream_project'] * 3
+  assert [key for _, key in written[:4]] == ['aa-1.0-py3-none-any.whl', 'mm-1.0-py3-none-any.whl', 'zz-1.0-py3-none-any.whl', 'pp-1.0.tar.gz']
+  assert [key for _, key in written[5:7]] == [first, second]
+  assert [key for _, key in written[7:]] == ['aa', 'mm', 'zz']

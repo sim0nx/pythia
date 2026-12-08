@@ -134,13 +134,15 @@ class DownloadCounter:
 async def _write(
   session: AsyncSession, counts: Counter[tuple[dt.date, str, str, str]], traffic: dict[dt.date, _Traffic], latest: dict[uuid.UUID, dt.datetime]
 ) -> None:
+  # Rows are written in sorted key order: every worker then locks them in the same order, so concurrent flushes
+  # wait for each other instead of deadlocking (PostgreSQL).
   insert = postgresql.insert if session.get_bind().dialect.name == 'postgresql' else sqlite.insert
-  for (day, source, project, filename), count in counts.items():
+  for (day, source, project, filename), count in sorted(counts.items()):
     statement = insert(DownloadDaily).values(day=day, source=source, project=project, filename=filename, downloads=count)
     await session.execute(
       statement.on_conflict_do_update(index_elements=['day', 'source', 'project', 'filename'], set_={'downloads': DownloadDaily.downloads + count})
     )
-  for day, values in traffic.items():
+  for day, values in sorted(traffic.items()):
     statement = insert(CacheTrafficDaily).values(day=day, hits=values.hits, misses=values.misses, upstream_bytes=values.upstream_bytes)
     await session.execute(
       statement.on_conflict_do_update(
@@ -152,7 +154,7 @@ async def _write(
         },
       )
     )
-  for file_id, at in latest.items():
+  for file_id, at in sorted(latest.items()):
     await session.execute(
       sa.update(DistributionFile)
       .where(DistributionFile.id == file_id, sa.or_(DistributionFile.last_download_at.is_(None), DistributionFile.last_download_at < at))
@@ -161,7 +163,7 @@ async def _write(
 
 
 async def _write_requests(session: AsyncSession, requested: dict[str, dt.datetime]) -> None:
-  for project, at in requested.items():
+  for project, at in sorted(requested.items()):  # sorted: same lock order in every worker, see `_write`
     await session.execute(
       sa.update(UpstreamProject)
       .where(UpstreamProject.normalized_name == project, sa.or_(UpstreamProject.last_requested_at.is_(None), UpstreamProject.last_requested_at < at))

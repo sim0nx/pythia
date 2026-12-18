@@ -286,6 +286,59 @@ async def test_no_transaction_is_open_while_upstream_is_asked(db: AsyncSession) 
   assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamProject)) == 2
 
 
+async def test_requests_waiting_for_a_page_fetch_hold_no_connection(app: fastapi.FastAPI) -> None:
+  # requests for one stale page wait for the request that fetches it; each holding a pooled connection meanwhile ran
+  # the pool dry in production (QueuePool limit reached, every other request timed out)
+  database = app.state.database
+  checked_out = 0
+
+  def checkout(*_args: object) -> None:
+    nonlocal checked_out
+    checked_out += 1
+
+  def checkin(*_args: object) -> None:
+    nonlocal checked_out
+    checked_out -= 1
+
+  sqlalchemy.event.listen(database.engine.sync_engine, 'checkout', checkout)
+  sqlalchemy.event.listen(database.engine.sync_engine, 'checkin', checkin)
+  fetching, release = asyncio.Event(), asyncio.Event()
+  fetches = 0
+
+  class Slow:
+    async def fetch_page(self, _config: object, _name: str, _etag: str | None = None) -> PageResult:
+      nonlocal fetches
+      fetches += 1
+      fetching.set()
+      await release.wait()
+      return PageResult('not_found')
+
+  async with database.session() as session:
+    config = await upstream_config.load_config(session)
+
+  async def lookup() -> upstream_cache.Lookup:
+    async with database.session() as session:
+      return await upstream_cache.lookup(session, cast('UpstreamClient', Slow()), config, 'slow')
+
+  try:
+    tasks = [asyncio.create_task(lookup()) for _ in range(6)]
+    await fetching.wait()
+    lock = upstream_cache._locks['slow']
+    with anyio.fail_after(5):
+      while len(lock._waiters or ()) < 5:  # noqa: ASYNC110  # until the other five wait for the fetch (a lock has no event)
+        await asyncio.sleep(0.01)
+    assert checked_out == 0
+    release.set()
+    results = await asyncio.gather(*tasks)
+  finally:
+    release.set()
+    sqlalchemy.event.remove(database.engine.sync_engine, 'checkout', checkout)
+    sqlalchemy.event.remove(database.engine.sync_engine, 'checkin', checkin)
+
+  assert fetches == 1
+  assert all(not result.found for result in results)
+
+
 # --- files -----------------------------------------------------------------------------------------------------------
 
 

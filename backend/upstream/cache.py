@@ -162,6 +162,9 @@ async def lookup(session: AsyncSession, client: UpstreamClient, config: Upstream
   lock = _locks.get(name)
   if lock is None:
     lock = _locks[name] = asyncio.Lock()
+  # the wait lasts as long as another request's upstream fetch: hand the pooled connection back first, or concurrent
+  # requests for one stale page each hold a connection until the pool runs dry
+  await session.commit()
   async with lock:
     row = await _row(session, name)
     if row is not None and _fresh(row, config, now):

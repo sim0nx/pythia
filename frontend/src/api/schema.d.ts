@@ -773,7 +773,10 @@ export interface paths {
      * Start Link
      * @description Connect a provider account to the logged-in user; navigate the browser to the returned URL.
      *
+     *     Needs the current password: the linked account can sign in without password and second factor.
+     *
      *     Args:
+     *       body: The current password.
      *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
@@ -6141,7 +6144,11 @@ export interface operations {
       path?: never
       cookie?: never
     }
-    requestBody?: never
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReAuth']
+      }
+    }
     responses: {
       /** @description Successful Response */
       200: {
@@ -6150,6 +6157,15 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['LinkStart']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }

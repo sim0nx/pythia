@@ -11,11 +11,10 @@ from backend.api.reader import IndexReader
 from backend.db.engine import DbSession
 from backend.db.models import DistributionFile, Project, ProjectStatus, Release
 from backend.services.downloads import LOCAL
+from backend.services.stored_files import METADATA_SUFFIX
 from backend.settings import ReadMode, Settings
 
 router = fastapi.APIRouter(include_in_schema=False)
-
-METADATA_SUFFIX = '.metadata'
 
 
 def public_location(settings: Settings, area: str, key: str) -> str | None:
@@ -55,7 +54,7 @@ async def local_file(prefix: str, sha256: str, filename: str, request: fastapi.R
   Raises:
     Problem: 404 for unknown files.
   """
-  if prefix != sha256[:2]:
+  if prefix != sha256[:2] or '\x00' in sha256 + filename:
     raise Problem(404, 'File not found')
   wants_metadata = filename.endswith(METADATA_SUFFIX)  # distributions end in .whl or .tar.gz
   base = filename.removesuffix(METADATA_SUFFIX) if wants_metadata else filename

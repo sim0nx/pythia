@@ -194,7 +194,10 @@ async def find_project(session: AsyncSession, name: str) -> Project | None:
   Returns:
     The project or None.
   """
-  return await session.scalar(sa.select(Project).where(Project.normalized_name == names.normalize(name)))
+  normalized = names.normalize(name)
+  if not names.is_valid(normalized):  # cannot exist (PostgreSQL would refuse a NUL byte with an error)
+    return None
+  return await session.scalar(sa.select(Project).where(Project.normalized_name == normalized))
 
 
 async def get_project(session: AsyncSession, name: str) -> Project:

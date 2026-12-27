@@ -13,9 +13,10 @@ import sqlalchemy as sa
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
+from backend.api.reauth import ReAuth, reauthenticate
 from backend.api.v1.projects import ProjectSummary, summary_of
 from backend.api.v1.schemas import Password, Strict
-from backend.auth import mfa, passwords, sessions, throttle
+from backend.auth import mfa, passwords, sessions
 from backend.auth.permissions import ProjectRole
 from backend.auth.principal import AnyPrincipal, Principal, require_session
 from backend.db.base import utcnow
@@ -38,16 +39,6 @@ class PasswordChange(Strict):
 
   current_password: Password
   new_password: Password
-
-
-class ReAuth(Strict):
-  """Confirmation with the current password for sensitive changes (omit for OIDC-only accounts).
-
-  Attributes:
-    password: The current password.
-  """
-
-  password: Password | None = None
 
 
 class TotpStart(pydantic.BaseModel):
@@ -164,22 +155,6 @@ async def _own_session(session: DbSession, principal: Principal) -> UserSession 
   return await session.get(UserSession, principal.session_id) if principal.session_id is not None else None
 
 
-async def _reauthenticate(request: fastapi.Request, session: DbSession, principal: Principal, user: User, password: str | None) -> None:
-  # sensitive changes need the current password; OIDC-only accounts rely on their (fresh) OIDC session instead
-  if user.password_hash is None:
-    user_session = await _own_session(session, principal)
-    if user_session is not None and user_session.auth_method == AuthMethod.OIDC:
-      return
-    raise Problem(403, 'Re-authentication required')
-  keys = [throttle.mfa_key(user.id)]
-  wait = await throttle.reserve(app_state.database(request), keys, app_state.settings(request).login)  # counted first
-  if wait is not None:
-    raise Problem(429, 'Too many attempts', f'retry in {wait} seconds', retry_after=wait)
-  if password is None or not await passwords.verify_password(user.password_hash, password):
-    raise Problem(403, 'Re-authentication failed', 'the current password is wrong')
-  await throttle.succeeded(session, keys)
-
-
 async def _ensure_factor_remains(session: DbSession, user: User, removing: mfa.MfaMethod) -> None:
   remaining = set(await mfa.methods(session, user)) - {removing, mfa.MfaMethod.RECOVERY}
   if await mfa.mfa_required(session, user) and not remaining:
@@ -201,7 +176,7 @@ async def change_password(body: PasswordChange, request: fastapi.Request, respon
     Problem: 403 for a wrong current password, 422 if the new one is rejected.
   """
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.current_password)
+  await reauthenticate(request, session, principal, user, body.current_password)
   if await passwords.verify_password(user.password_hash, body.new_password):
     raise Problem(422, 'Password rejected', 'the new password must differ from the current one', problems=['must differ from the current password'])
   await user_service.change_own_password(session, user, body.new_password)
@@ -275,7 +250,7 @@ async def start_totp(body: ReAuth, request: fastapi.Request, session: DbSession,
     The secret (shown once).
   """
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.password)
+  await reauthenticate(request, session, principal, user, body.password)
   secret, uri = await mfa.start_totp(session, app_state.secretbox(request), user)
   return TotpStart(secret=secret, otpauth_uri=uri)
 
@@ -307,7 +282,7 @@ async def remove_totp(body: ReAuth, request: fastapi.Request, session: DbSession
     principal: The caller.
   """
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.password)
+  await reauthenticate(request, session, principal, user, body.password)
   await _ensure_factor_remains(session, user, mfa.MfaMethod.TOTP)
   await mfa.remove_totp(session, user)
 
@@ -326,7 +301,7 @@ async def regenerate_recovery_codes(body: ReAuth, request: fastapi.Request, sess
     The new codes (shown once).
   """
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.password)
+  await reauthenticate(request, session, principal, user, body.password)
   return RecoveryCodes(codes=await mfa.regenerate_recovery_codes(session, user))
 
 
@@ -350,7 +325,7 @@ async def webauthn_register_options(body: ReAuth, request: fastapi.Request, sess
   if user_session is None:
     raise Problem(400, 'A browser session is required')
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.password)
+  await reauthenticate(request, session, principal, user, body.password)
   challenge, options = await mfa.registration_options(session, app_state.settings(request).webauthn, user)
   user_session.webauthn_challenge = challenge
   return options
@@ -410,7 +385,7 @@ async def remove_webauthn(credential_id: uuid.UUID, body: ReAuth, request: fasta
     principal: The caller.
   """
   user = await _user(session, principal)
-  await _reauthenticate(request, session, principal, user, body.password)
+  await reauthenticate(request, session, principal, user, body.password)
   others = await session.scalar(
     sa.select(sa.func.count()).select_from(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id, WebAuthnCredential.id != credential_id)
   )

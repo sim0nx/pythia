@@ -97,6 +97,23 @@ async def test_pass_through_page_is_rewritten_to_the_cache(client: httpx2.AsyncC
   assert len(requests_upstream.requests) == 1  # served from the stored page within the TTL
 
 
+@pytest.mark.parametrize('name', ['a' * 201, 'foo%00bar', 'foo%3Fx', '%C3%A9', 'foo%0A'])
+async def test_invalid_names_are_not_found_without_asking_upstream(client: httpx2.AsyncClient, upstream: FakeUpstream, db: AsyncSession, name: str) -> None:
+  for path in (f'/simple/{name}/', f'/api/v1/projects/{name}', f'/api/v1/upstream/projects/{name}', f'/files/cache/{name}/aa/{"a" * 64}/x-1.0.tar.gz'):
+    assert (await client.get(path, headers=JSON, follow_redirects=True)).status_code == 404, path
+
+  assert upstream.requests == []
+  assert await db.scalar(sa.select(sa.func.count()).select_from(UpstreamProject)) == 0
+
+
+@pytest.mark.usefixtures('requests_upstream')
+async def test_file_urls_with_nul_are_not_found(client: httpx2.AsyncClient) -> None:
+  await page(client)
+
+  for path in ('/files/cache/requests/aa/aa/x%00.whl', '/files/local/aa/aa/x%00.whl', '/files/local/aa/aa%00/x.whl'):
+    assert (await client.get(path)).status_code == 404, path
+
+
 async def test_revalidation_after_ttl_uses_etag(app: fastapi.FastAPI, client: httpx2.AsyncClient, requests_upstream: FakeUpstream, db: AsyncSession) -> None:
   await set_config(app, db, page_ttl_seconds=0)
   await page(client)

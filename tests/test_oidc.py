@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.oidc import OidcClient
 from backend.auth.permissions import BuiltinRole, GlobalPermission
 from backend.auth.principal import Principal
-from backend.db.models import OidcIdentity, OidcRoleMapping, RoleSource, User, UserRole, UserStatus
+from backend.db.models import AuditEvent, OidcIdentity, OidcRoleMapping, RoleSource, User, UserRole, UserStatus
 from backend.services import users as user_service
 from backend.settings import OidcSettings, Settings
-from tests.conftest import ORIGIN, make_user
+from tests.conftest import ORIGIN, STRONG_PASSWORD, make_user
 from tests.fake_idp import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
 from tests.test_auth import browser, csrf, logged_in
 
@@ -178,7 +178,7 @@ async def test_self_service_link_and_unlink(app: fastapi.FastAPI, client: httpx2
   await make_user(db, 'bob@example.org')
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']
 
-  started = await client.post('/api/v1/me/oidc/link', headers=csrf(token))
+  started = await client.post('/api/v1/me/oidc/link', headers=csrf(token), json={'password': STRONG_PASSWORD})
   assert started.status_code == 200
   location = started.json()['url']
   code = provider.authorize(location, claims_for('bob-at-idp', 'bob.other@example.org'))
@@ -193,7 +193,7 @@ async def test_self_service_link_and_unlink(app: fastapi.FastAPI, client: httpx2
   await make_user(db, 'carol@example.org')
   async with browser(app) as carol:
     carol_token = (await logged_in(carol, 'carol@example.org'))['csrf_token']
-    location = (await carol.post('/api/v1/me/oidc/link', headers=csrf(carol_token))).json()['url']
+    location = (await carol.post('/api/v1/me/oidc/link', headers=csrf(carol_token), json={'password': STRONG_PASSWORD})).json()['url']
     code = provider.authorize(location, claims_for('bob-at-idp', 'x@example.org'))
     state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))['state']
     assert error_of(await carol.get('/api/v1/auth/oidc/callback', params={'code': code, 'state': state})) == 'identity_in_use'
@@ -206,7 +206,49 @@ async def test_link_requires_csrf(client: httpx2.AsyncClient, db: AsyncSession) 
   await make_user(db, 'bob@example.org')
   await logged_in(client, 'bob@example.org')
 
-  assert (await client.post('/api/v1/me/oidc/link')).status_code == 403
+  assert (await client.post('/api/v1/me/oidc/link', json={'password': STRONG_PASSWORD})).status_code == 403
+
+
+@pytest.mark.usefixtures('configure')
+async def test_linking_needs_the_password(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  await make_user(db, 'bob@example.org')
+  token = (await logged_in(client, 'bob@example.org'))['csrf_token']
+
+  for body in ({}, {'password': 'wrong'}):
+    assert (await client.post('/api/v1/me/oidc/link', headers=csrf(token), json=body)).status_code == 403
+
+
+async def test_account_without_password_links_with_its_sso_session(client: httpx2.AsyncClient, configure: Any, provider: FakeProvider) -> None:
+  configure(auto_activate=True)
+  await sso(client, provider, claims_for('solo', 'solo@example.org'))
+  token = (await client.get('/api/v1/auth/me')).json()['csrf_token']
+
+  assert (await client.post('/api/v1/me/oidc/link', headers=csrf(token), json={})).status_code == 200
+
+
+@pytest.mark.usefixtures('configure')
+async def test_sign_ins_and_links_are_audited(app: fastapi.FastAPI, client: httpx2.AsyncClient, provider: FakeProvider, db: AsyncSession) -> None:
+  await make_user(db, 'bob@example.org')
+  token = (await logged_in(client, 'bob@example.org'))['csrf_token']
+  location = (await client.post('/api/v1/me/oidc/link', headers=csrf(token), json={'password': STRONG_PASSWORD})).json()['url']
+  code = provider.authorize(location, claims_for('bob-at-idp', 'bob.other@example.org'))
+  state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))['state']
+  await client.get('/api/v1/auth/oidc/callback', params={'code': code, 'state': state})
+  async with browser(app) as other:
+    await sso(other, provider, claims_for('bob-at-idp', 'bob.other@example.org'))
+    assert error_of(await sso(other, provider, claims_for('new', 'new@example.org'))) == 'account_pending'
+    assert error_of(await other.get('/api/v1/auth/oidc/callback', params={'code': 'x', 'state': 'forged'})) == 'invalid_state'
+
+  events = list(await db.scalars(sa.select(AuditEvent).where(AuditEvent.action.in_(['oidc.link', 'oidc.login'])).order_by(AuditEvent.id)))
+
+  # the forged callback belongs to no sign-in and is not recorded
+  assert [(event.action, event.actor_label, event.success) for event in events] == [
+    ('oidc.link', 'bob@example.org', True),
+    ('oidc.login', 'bob@example.org', True),
+    ('oidc.login', 'new@example.org', False),
+  ]
+  assert events[1].details['subject'] == 'bob-at-idp'
+  assert events[2].details == {'error': 'account_pending'}
 
 
 async def test_only_login_method_cannot_be_unlinked(client: httpx2.AsyncClient, configure: Any, provider: FakeProvider) -> None:

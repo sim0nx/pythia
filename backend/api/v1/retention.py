@@ -6,7 +6,7 @@ import fastapi
 import pydantic
 
 from backend.api import state as app_state
-from backend.api.v1.deletion import delete_after_commit
+from backend.api.v1.deletion import delete_local_after_commit
 from backend.auth.permissions import GlobalPermission, ProjectAction
 from backend.auth.principal import CurrentPrincipal, Principal, require
 from backend.db.base import utcnow
@@ -133,7 +133,7 @@ async def run_all(request: fastapi.Request, session: DbSession, _admin: Admin) -
   removed, keys = await retention.apply(session, await project_service.list_projects(session), utcnow())
   result = RetentionResult.of(removed)
   _audit(request, result)
-  await delete_after_commit(session, app_state.storage(request), keys)
+  await delete_local_after_commit(session, app_state.storage(request), keys)
   return result
 
 
@@ -224,5 +224,5 @@ async def run_project(project: str, request: fastapi.Request, session: DbSession
   removed, keys = await retention.apply(session, [row], utcnow())
   result = RetentionResult.of(removed)
   _audit(request, result)
-  await delete_after_commit(session, app_state.storage(request), keys)
+  await delete_local_after_commit(session, app_state.storage(request), keys)
   return result

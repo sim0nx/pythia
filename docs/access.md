@@ -108,12 +108,12 @@ provider.
 
 - A first sign-in creates an account, blocked until an administrator activates it unless `oidc.auto_activate` is on;
   with `oidc.link_verified_email` it is linked to an existing account with the same verified e-mail instead.
-- Users can also link their provider identity to their account under Profile.
+- Users can also link their provider identity to their account under Profile, after confirming their password.
 - **Role mapping** (Admin, Settings): values of the `oidc.roles_claim` claim (e.g. provider groups) are mapped to
   pythia roles; the mapped roles are updated at every sign-in.
 
 ## Audit log
 
-Sign-ins, account and role changes, uploads, deletions (also by retention and eviction runs) and setting changes are
+Sign-ins (also with single sign-on), account and role changes, uploads, deletions (also by retention and eviction runs) and setting changes are
 recorded with the acting user or key and the client address (Admin, Audit; `audit.read`). `pythia prune` deletes events older
 than `prune.audit_days`.

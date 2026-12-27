@@ -136,13 +136,10 @@ async function removeKey(password: string | null): Promise<void> {
 }
 
 // --- single sign-on --------------------------------------------------------------------------------------------------
-async function linkProvider(): Promise<void> {
-  try {
-    const { url } = await api.post<{ url: string }>('/me/oidc/link')
-    window.location.assign(url)
-  } catch (err) {
-    notify.error(errorMessage(err))
-  }
+const linkOpen = ref(false)
+async function linkProvider(password: string | null): Promise<void> {
+  const { url } = await api.post<{ url: string }>('/me/oidc/link', { password })
+  window.location.assign(url)
 }
 
 async function unlink(identity: OidcIdentity): Promise<void> {
@@ -232,7 +229,7 @@ async function unlink(identity: OidcIdentity): Promise<void> {
         </v-list-item>
       </v-list>
       <p v-else class="mb-3 text-medium-emphasis">{{ t('profile.oidc.none') }}</p>
-      <v-btn v-if="!auth.restriction" variant="tonal" @click="linkProvider">{{ t('profile.oidc.link') }}</v-btn>
+      <v-btn v-if="!auth.restriction" variant="tonal" @click="linkOpen = true">{{ t('profile.oidc.link') }}</v-btn>
     </section>
   </v-card-text>
 
@@ -241,6 +238,8 @@ async function unlink(identity: OidcIdentity): Promise<void> {
   <reauth-dialog v-model="removeTotpOpen" :title="t('profile.totp.title')" :confirm-label="t('common.remove')" :action="removeTotp" />
   <reauth-dialog v-model="regenerateOpen" :title="t('profile.recovery.regenerate')" :action="regenerateCodes" />
   <reauth-dialog v-model="removeKeyOpen" :title="keyToRemove?.name ?? ''" :confirm-label="t('common.remove')" :action="removeKey" />
+
+  <reauth-dialog v-model="linkOpen" :title="t('profile.oidc.title')" :confirm-label="t('profile.oidc.link')" :action="linkProvider" />
 
   <v-dialog :model-value="recoveryCodes !== null" max-width="460" persistent>
     <v-card :title="t('profile.recovery.title')">

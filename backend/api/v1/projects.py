@@ -10,7 +10,7 @@ import pydantic
 from backend.api import state as app_state
 from backend.api.problems import Problem
 from backend.api.reader import IndexViewer
-from backend.api.v1.deletion import delete_after_commit
+from backend.api.v1.deletion import delete_local_after_commit
 from backend.api.v1.schemas import Strict
 from backend.auth.permissions import GlobalPermission, ProjectAction, ProjectRole
 from backend.auth.principal import CurrentPrincipal, Principal, require
@@ -368,7 +368,7 @@ async def _managed(session: DbSession, principal: Principal, name: str, action: 
 
 
 async def _delete_after_commit(request: fastapi.Request, session: DbSession, keys: list[str]) -> None:
-  await delete_after_commit(session, app_state.storage(request), keys)
+  await delete_local_after_commit(session, app_state.storage(request), keys)
 
 
 # --- catalogue -------------------------------------------------------------------------------------------------------

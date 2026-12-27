@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from sqlalchemy import orm
 
 from backend.api import state as app_state
-from backend.api.files import METADATA_SUFFIX, public_location
+from backend.api.files import public_location
 from backend.api.problems import Problem
 from backend.api.reader import IndexReader
 from backend.db.base import utcnow
@@ -30,6 +30,7 @@ from backend.db.engine import DbSession
 from backend.db.models import UpstreamFile, UpstreamProject
 from backend.index import names
 from backend.services.downloads import CACHE, DownloadCounter
+from backend.services.stored_files import METADATA_SUFFIX
 from backend.settings import ReadMode
 from backend.storage.filesystem import FileSystemStorage, PendingWrite
 from backend.upstream import cache as upstream_cache
@@ -213,7 +214,7 @@ async def cached_file(
   Raises:
     Problem: 403 blocked, 404 unknown, 502 upstream failure.
   """
-  if prefix != sha256[:2] or name != names.normalize(name):
+  if prefix != sha256[:2] or name != names.normalize(name) or not names.is_valid(name) or '\x00' in sha256 + filename:
     raise Problem(404, 'File not found')
   suffix = METADATA_SUFFIX if filename.endswith(METADATA_SUFFIX) else PROVENANCE_SUFFIX if filename.endswith(PROVENANCE_SUFFIX) else ''
   base = filename.removesuffix(suffix) if suffix else filename

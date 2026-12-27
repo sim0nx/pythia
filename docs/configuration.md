@@ -26,7 +26,8 @@ PYTHIA_SERVER__TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
 and defaults only).
 
 Relative paths (`database.url` for SQLite, `storage.path`, `ui.dist_path`) are resolved against the project folder.
-granian, the server, reads its own `GRANIAN_*` variables (e.g. `GRANIAN_WORKERS`).
+granian, the server, reads its own `GRANIAN_*` variables (e.g. `GRANIAN_LOG_LEVEL`),
+except `GRANIAN_WORKERS`: the number of workers is `server.workers`.
 
 ## Reference
 

@@ -18,6 +18,7 @@ from uuid_utils.compat import uuid7
 
 from backend.db.base import utcnow
 from backend.db.models import UpstreamFile, UpstreamProject
+from backend.index import names
 from backend.upstream import osv, pages
 from backend.upstream.client import UpstreamClient, UpstreamUnavailableError
 from backend.upstream.config import UpstreamConfig, UpstreamPolicy
@@ -31,7 +32,7 @@ class Lookup:
   """What is known about an upstream project.
 
   Attributes:
-    row: The stored page (None if upstream never answered for this name).
+    row: The stored page (None if upstream never answered for this name, or the name is invalid).
     stale: Upstream was unreachable; the stored state is older than the TTL.
   """
 
@@ -155,6 +156,8 @@ async def lookup(session: AsyncSession, client: UpstreamClient, config: Upstream
   Raises:
     UpstreamUnavailableError: If upstream cannot be reached and nothing is stored for the name.
   """
+  if not names.is_valid(name):  # never asked upstream nor stored: such a project cannot exist
+    return Lookup(None, stale=False)
   now = utcnow()
   row = await _row(session, name)
   if row is not None and _fresh(row, config, now):

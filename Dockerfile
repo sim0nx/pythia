@@ -48,8 +48,7 @@ COPY deploy/container/entrypoint.sh /usr/local/bin/pythia-entrypoint
 RUN install -d -o pythia -g pythia -m 0750 /app/data
 ENV PATH=/app/.venv/bin:${PATH} \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    GRANIAN_WORKERS=2
+    PYTHONUNBUFFERED=1
 USER pythia
 EXPOSE 8000
 VOLUME ["/app/data"]

@@ -130,15 +130,17 @@ async def _prune_async() -> int:
   database = Database(settings.database.url)
   try:
     async with database.session() as session:
+      pages, keys = await housekeeping.prune_upstream_pages(session, settings.prune.upstream_pages_days)
       counts = {
         'audit_event': await audit.prune(session, settings.prune.audit_days),
         'download_statistics': await downloads.prune(session, settings.prune.downloads_days),
-        'upstream_project': await housekeeping.prune_upstream_pages(session, settings.prune.upstream_pages_days),
+        'upstream_project': pages,
         **await housekeeping.prune_auth_state(session),
       }
       await session.commit()
   finally:
     await database.dispose()
+  await asyncio.to_thread(_delete_keys, settings.storage.cache_path, keys)
   print(', '.join(f'{name}: {count}' for name, count in counts.items()))
   return 0
 
@@ -160,9 +162,10 @@ async def _retention_async(projects: list[str] | None, *, dry_run: bool) -> int:
   from backend.auth.principal import system_principal
   from backend.db.base import utcnow
   from backend.db.engine import Database
-  from backend.services import audit, retention
+  from backend.services import audit, retention, stored_files
   from backend.services import projects as project_service
   from backend.settings import get_settings
+  from backend.storage.filesystem import FileSystemStorage
 
   settings = get_settings()
   database = Database(settings.database.url)
@@ -189,9 +192,9 @@ async def _retention_async(projects: list[str] | None, *, dry_run: bool) -> int:
             details={'releases': [f'{item.project} {item.version}' for item in candidates], 'bytes': sum(item.size for item in candidates)},
           )
         await session.commit()
+        await stored_files.delete_unreferenced(session, FileSystemStorage(settings.storage.local_path), keys)
   finally:
     await database.dispose()
-  await asyncio.to_thread(_delete_keys, settings.storage.local_path, keys)
   verb = 'would delete' if dry_run else 'deleted'
   for item in candidates:
     print(f'{verb} {item.project} {item.version} ({item.files} files, {item.size} bytes; {", ".join(item.reasons)})')

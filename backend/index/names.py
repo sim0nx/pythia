@@ -29,4 +29,4 @@ def is_valid(name: str) -> bool:
   Returns:
     True if valid.
   """
-  return len(name) <= MAX_NAME_LENGTH and VALID_NAME.match(name) is not None
+  return len(name) <= MAX_NAME_LENGTH and VALID_NAME.fullmatch(name) is not None

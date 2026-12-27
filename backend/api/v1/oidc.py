@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
+from backend.api.reauth import ReAuth, reauthenticate
 from backend.api.v1.schemas import Strict
 from backend.auth import sessions
 from backend.auth.oidc import OidcClient, OidcError, hash_state
@@ -22,7 +23,7 @@ from backend.auth.principal import Principal, SessionPrincipal, require
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import AuthMethod, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping, SessionState, User
-from backend.services import oidc_accounts
+from backend.services import audit, oidc_accounts
 from backend.services import users as user_service
 from backend.settings import Settings
 
@@ -243,34 +244,47 @@ async def oidc_callback(
   settings = app_state.settings(request)
   client = _client(request)
 
-  def fail(error_code: str, message: str) -> fastapi.responses.RedirectResponse:
+  action, label = 'oidc.login', None
+
+  # the callback is a GET, which the audit middleware does not record; call only after the session's commit or rollback
+  async def fail(error_code: str, message: str, *, audited: bool = True) -> fastapi.responses.RedirectResponse:
     logger.warning('OIDC callback failed (%s): %s', error_code, message)
+    if audited:
+      await audit.record_failure(app_state.database(request), action, actor_label=label, request=request, details={'error': error_code})
     response = _redirect(settings.oidc.error_redirect, error=error_code)
     _clear_state_cookie(response, settings)
     return response
 
   pending = await _consume_state(request, session, settings, state)
   if pending is None:
-    return fail('invalid_state', 'state missing, expired or not matching the browser cookie')
+    await session.commit()
+    # no sign-in was in progress: recording these would let anyone fill the log
+    return await fail('invalid_state', 'state missing, expired or not matching the browser cookie', audited=False)
+  if pending.purpose == OidcPurpose.LINK:
+    action = 'oidc.link'
   if error or not code:
     await session.commit()
-    return fail('provider_denied' if error else 'invalid_request', f'provider returned error {error!r}' if error else 'no code')
+    return await fail('provider_denied' if error else 'invalid_request', f'provider returned error {error!r}' if error else 'no code')
 
   link_target = None
   if pending.purpose == OidcPurpose.LINK:
     link_target = await session.get(User, pending.user_id) if pending.user_id is not None else None
     if link_target is None:
       await session.commit()
-      return fail('invalid_state', 'link target vanished')
+      return await fail('invalid_state', 'link target vanished')
+    label = link_target.email
 
   try:
     claims = await client.exchange_code(code, code_verifier=pending.code_verifier, nonce=pending.nonce)
+    details = {'issuer': claims.issuer, 'subject': claims.subject}
     if link_target is not None:
       await oidc_accounts.link_identity(session, link_target, claims)
+      audit.record(session, action, actor_label=label, request=request, target_type='user', target_id=link_target.id, target_label=label, details=details)
       await session.commit()
       response = _redirect(settings.oidc.success_redirect, linked='1')
       _clear_state_cookie(response, settings)
       return response
+    label = claims.email.replace('\x00', '')[:320] if claims.email is not None else None
     user = await oidc_accounts.resolve_login(session, claims, settings.oidc)
   except OidcError as exc:
     if exc.code == 'account_pending':
@@ -279,10 +293,11 @@ async def oidc_callback(
       await session.rollback()
       await session.execute(sa.delete(OidcLoginState).where(OidcLoginState.state_hash == hash_state(state)))
       await session.commit()
-    return fail(exc.code, str(exc))
+    return await fail(exc.code, str(exc))
 
   token, _user_session = await sessions.create(session, user, state=SessionState.ACTIVE, method=AuthMethod.OIDC, request=request, settings=settings.session)
   user.last_seen_at = utcnow()
+  audit.record(session, action, actor_label=user.email, request=request, target_type='user', target_id=user.id, target_label=user.email, details=details)
   response = _redirect(settings.oidc.success_redirect)
   sessions.set_cookie(response, token, settings.session)
   _clear_state_cookie(response, settings)
@@ -290,10 +305,13 @@ async def oidc_callback(
 
 
 @router.post('/me/oidc/link')
-async def start_link(request: fastapi.Request, session: DbSession, principal: SessionPrincipal, response: fastapi.Response) -> LinkStart:
+async def start_link(body: ReAuth, request: fastapi.Request, session: DbSession, principal: SessionPrincipal, response: fastapi.Response) -> LinkStart:
   """Connect a provider account to the logged-in user; navigate the browser to the returned URL.
 
+  Needs the current password: the linked account can sign in without password and second factor.
+
   Args:
+    body: The current password.
     request: The current request.
     session: The database session.
     principal: The caller.
@@ -305,6 +323,8 @@ async def start_link(request: fastapi.Request, session: DbSession, principal: Se
   Raises:
     Problem: 502 if the provider is unavailable.
   """
+  await reauthenticate(request, session, principal, await user_service.get_user(session, principal.id), body.password)
+  await session.commit()  # no write transaction may stay open while the provider is asked
   try:
     url, state = await _begin(request, session, OidcPurpose.LINK, principal.id)
   except OidcError as exc:

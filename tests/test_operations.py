@@ -3,7 +3,9 @@
 import asyncio
 import datetime as dt
 import hashlib
+import pathlib
 import uuid
+from typing import Any
 
 import fastapi
 import httpx2
@@ -28,9 +30,10 @@ from backend.db.models import (
   UpstreamProject,
   UserSession,
 )
-from backend.services import downloads, eviction, retention
+from backend.services import downloads, eviction, retention, stored_files
 from backend.services.downloads import DownloadCounter
 from backend.settings import IndexSettings, ReadMode, ServerSettings, Settings
+from backend.storage.filesystem import FileSystemStorage
 from tests.conftest import make_key, make_user
 from tests.dists import bearer, upload, wheel
 from tests.fake_upstream import FakeFile, FakeUpstream
@@ -393,6 +396,58 @@ async def test_prune(
   assert 'sessions: 1' in out
   assert await db.scalar(sa.select(sa.func.count()).select_from(AuditEvent).where(AuditEvent.action == 'old.event')) == 0
   assert await db.scalar(sa.select(UpstreamProject.normalized_name)) == 'numpy'  # pinned: kept
+
+
+async def test_prune_deletes_documents_of_files_never_downloaded(
+  *, client: httpx2.AsyncClient, db: AsyncSession, settings: Settings, monkeypatch: pytest.MonkeyPatch, upstream: FakeUpstream
+) -> None:
+  upstream.add('demo', FakeFile('demo-1.0-py3-none-any.whl', b'wheel', OLD, metadata=b'Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n'))
+  url = (await file_urls(client, 'demo'))['demo-1.0-py3-none-any.whl']
+  assert (await client.get(f'{url}.metadata')).status_code == 200
+  stored = settings.storage.cache_path / f'{url.removeprefix("/files/cache/demo/")}.metadata'
+  assert stored.is_file()
+  await db.execute(sa.update(UpstreamProject).values(last_requested_at=None, fetched_at=utcnow() - dt.timedelta(days=1000)))
+  await db.commit()
+  monkeypatch.setattr('backend.settings.get_settings', lambda: settings)
+
+  assert await cli._prune_async() == 0
+
+  assert not stored.exists()
+
+
+async def test_file_uploaded_again_during_its_deletion_is_kept(client: httpx2.AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+  token = await make_key(db, await make_user(db, 'owner@example.org', BuiltinRole.ADMIN))
+  dist = wheel('demo', '1.0')
+  assert (await upload(client, token, dist)).status_code == 200
+  delete_unreferenced = stored_files.delete_unreferenced
+
+  async def upload_first(*args: Any) -> None:  # the rows are gone, the stored files not yet
+    assert (await upload(client, token, dist)).status_code == 200
+    await delete_unreferenced(*args)
+
+  monkeypatch.setattr(stored_files, 'delete_unreferenced', upload_first)
+
+  assert (await client.delete('/api/v1/projects/demo/releases/1.0', headers=bearer(token))).status_code == 204
+
+  listed = (await client.get('/simple/demo/', headers={'Accept': 'application/vnd.pypi.simple.v1+json'})).json()['files'][0]
+  assert (await client.get(listed['url'])).content == dist[1]
+  assert (await client.get(f'{listed["url"]}.metadata')).status_code == 200
+
+
+async def test_deletion_waits_for_an_upload_of_the_same_file(app: fastapi.FastAPI, db: AsyncSession, tmp_path: pathlib.Path) -> None:
+  storage = FileSystemStorage(tmp_path / 'store')
+  key = f'aa/{"a" * 64}/demo-1.0-py3-none-any.whl'
+  storage.write_bytes(key, b'x')
+  await stored_files.lock_file(db, 'a' * 64)  # an upload that has not committed yet
+
+  async with app.state.database.session() as other:
+    deletion = asyncio.create_task(stored_files.delete_unreferenced(other, storage, [key]))
+    await asyncio.sleep(0.3)
+    assert storage.exists(key)
+    await db.commit()
+    await deletion
+
+  assert not storage.exists(key)
 
 
 # --- proxy-served files (D18) ----------------------------------------------------------------------------------------

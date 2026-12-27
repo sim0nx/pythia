@@ -19,6 +19,7 @@ from backend.db.base import utcnow
 from backend.db.models import DistributionFile, PackageType, Project, ProjectStatus, Release
 from backend.index import distributions, names, readme
 from backend.services import projects as project_service
+from backend.services.stored_files import lock_file
 from backend.storage.filesystem import FileSystemStorage
 from backend.upstream.client import UpstreamClient
 
@@ -225,5 +226,6 @@ async def upload(
     if checked.metadata_sha256 is not None:
       storage.write_bytes(f'{row.storage_key}.metadata', inspected.metadata_bytes)
 
+  await lock_file(session, checked.sha256)  # a deletion of the same file may still be removing it from the storage
   await asyncio.to_thread(store)
   return row
